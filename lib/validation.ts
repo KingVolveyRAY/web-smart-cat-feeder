@@ -1,0 +1,81 @@
+import { z } from "zod";
+import { PORTION_MAX, PORTION_MIN } from "./model";
+
+const observedAt = z.iso.datetime({ offset: true }).refine(
+  (value) => Date.parse(value) <= Date.now() + 30_000,
+  "observedAt cannot be more than 30 seconds in the future",
+);
+const grams = z.number().int().min(PORTION_MIN).max(PORTION_MAX);
+const foodG = z.number().min(0).max(5000);
+const waterMl = z.number().min(0).max(10_000);
+const lampState = z.enum(["off", "active", "fault"]);
+const imageSize = 192 * 1024;
+
+export const telemetrySchema = z.strictObject({
+  observedAt,
+  foodG,
+  waterMl,
+  waterLevel: z.number().min(0).max(100),
+  pumpOn: z.boolean(),
+  uvFood: lampState,
+  uvWater: lampState,
+  lidClosed: z.boolean(),
+  auger: z.enum(["idle", "feeding", "reversing", "jammed"]),
+  rssi: z.number().int().min(-120).max(0).optional(),
+});
+
+export const scheduleSchema = z.strictObject({
+  time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  label: z.string().trim().min(1).max(40),
+  grams,
+  enabled: z.boolean(),
+});
+
+export const idSchema = z.uuid();
+
+export const commandSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ id: idSchema, kind: z.literal("feed"), grams }),
+  z.strictObject({ id: idSchema, kind: z.literal("pump"), enabled: z.boolean() }),
+]);
+
+export const acknowledgmentSchema = z.strictObject({
+  id: idSchema,
+  status: z.enum(["completed", "failed"]),
+  dispensedG: foodG.optional(),
+});
+
+const snapshot = z.base64().max(imageSize / 3 * 4).transform((value) => Buffer.from(value, "base64")).refine(
+  (value) => value.length > 4 &&
+    value[0] === 0xff && value[1] === 0xd8 &&
+    value[value.length - 2] === 0xff && value[value.length - 1] === 0xd9,
+  "Expected a JPEG snapshot",
+);
+
+export const eventSchema = z.strictObject({
+  id: idSchema,
+  kind: z.enum(["cat_detected", "feeding_verified", "consumption", "scheduled_feed", "jam"]),
+  observedAt,
+  foodG: foodG.optional(),
+  waterMl: waterMl.optional(),
+  dispensedG: foodG.optional(),
+  confidence: z.number().min(0).max(1).optional(),
+  snapshotJpeg: snapshot.optional(),
+}).superRefine((event, context) => {
+  const recordsConsumption = event.kind === "consumption" || event.kind === "feeding_verified";
+  const isVision = event.kind === "cat_detected" || event.kind === "feeding_verified";
+
+  if (event.kind === "consumption" && !(event.foodG || event.waterMl)) {
+    context.addIssue({ code: "custom", message: "Consumption events must include a measured amount" });
+  }
+  if (!recordsConsumption && (event.foodG !== undefined || event.waterMl !== undefined)) {
+    context.addIssue({ code: "custom", message: "Amounts consumed belong to consumption or feeding_verified events" });
+  }
+  if (!isVision && (event.snapshotJpeg !== undefined || event.confidence !== undefined)) {
+    context.addIssue({ code: "custom", message: "Snapshots and confidence belong to camera events" });
+  }
+  if (event.kind === "scheduled_feed" && event.dispensedG === undefined) {
+    context.addIssue({ code: "custom", message: "Scheduled feed events require dispensedG" });
+  }
+});
+export type DeviceEvent = z.output<typeof eventSchema>;
+export type Acknowledgment = z.output<typeof acknowledgmentSchema>;

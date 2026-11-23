@@ -1,0 +1,114 @@
+export const TIME_ZONE = "Asia/Jakarta";
+export const PORTION_MIN = 10;
+export const PORTION_MAX = 100;
+export const DEFAULT_DEVICE = "feeder-01";
+export const WATER_ALERT_LEVEL = 20;
+export const TELEMETRY_MAX_AGE = 30_000;
+
+export type LampState = "off" | "active" | "fault";
+export type AugerState = "idle" | "feeding" | "reversing" | "jammed";
+
+export type Telemetry = {
+  observedAt: string;
+  foodG: number;
+  waterMl: number;
+  waterLevel: number;
+  pumpOn: boolean;
+  uvFood: LampState;
+  uvWater: LampState;
+  lidClosed: boolean;
+  auger: AugerState;
+  rssi?: number;
+};
+
+export type ScheduleInput = {
+  time: string;
+  label: string;
+  grams: number;
+  enabled: boolean;
+};
+
+export type Schedule = ScheduleInput & { id: string };
+
+export type DeviceCommand = { kind: "feed"; grams: number } | { kind: "pump"; enabled: boolean };
+export type CommandStatus = "queued" | "sent" | "completed" | "failed" | "expired";
+export type DeviceEventKind = "cat_detected" | "feeding_verified" | "consumption" | "scheduled_feed" | "jam";
+export type Activity = {
+  id: string;
+  kind: DeviceEventKind | DeviceCommand["kind"];
+  at: string;
+  foodG?: number;
+  waterMl?: number;
+  dispensedG?: number;
+  confidence?: number;
+  snapshot?: string;
+  status?: CommandStatus;
+  grams?: number;
+  enabled?: boolean;
+};
+
+export type TrendDay = {
+  day: string;
+  foodG: number | null;
+  waterMl: number | null;
+};
+
+export type DashboardData = {
+  deviceId: string;
+  mode: "demo" | "live";
+  telemetry: Telemetry | null;
+  schedules: Schedule[];
+  activities: Activity[];
+  snapshots: Activity[];
+  trend: TrendDay[];
+};
+
+const dateKeyFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: TIME_ZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+const timeFormatter = new Intl.DateTimeFormat("en-GB", {
+  timeZone: TIME_ZONE,
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+const dateFormatter = new Intl.DateTimeFormat("id-ID", {
+  timeZone: TIME_ZONE,
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+});
+
+const shortDateFormatter = new Intl.DateTimeFormat("id-ID", {
+  timeZone: TIME_ZONE,
+  day: "numeric",
+  month: "short",
+});
+
+export const formatDate = (at: Date | string) => dateFormatter.format(new Date(at));
+export const formatShortDate = (at: Date | string) => shortDateFormatter.format(new Date(at));
+export const formatTime = (at: Date | string) => timeFormatter.format(new Date(at));
+export const dateKey = (at: Date | string) => dateKeyFormatter.format(new Date(at));
+export const formatNumber = (value: number) => value.toLocaleString("id-ID", { maximumFractionDigits: 1 });
+
+export function recentDays(now: Date, days = 14) {
+  // Jakarta has a fixed UTC+07:00 offset.
+  const start = Date.parse(dateKey(now) + "T00:00:00+07:00");
+  return Array.from({ length: days }, (_, index) => dateKey(new Date(start - (days - 1 - index) * 86_400_000)));
+}
+
+export function deviceIsOnline(telemetry: Telemetry | null, now: Date) {
+  return telemetry !== null && now.getTime() - Date.parse(telemetry.observedAt) <= TELEMETRY_MAX_AGE;
+}
+
+export function upcomingSchedule(schedules: Schedule[], now: Date) {
+  const enabled = schedules.filter((item) => item.enabled).sort((a, b) => a.time.localeCompare(b.time));
+  const today = enabled.find((item) => item.time > formatTime(now));
+  if (today) return { schedule: today, day: "Hari ini" };
+  return enabled.length ? { schedule: enabled[0], day: "Besok" } : null;
+}
