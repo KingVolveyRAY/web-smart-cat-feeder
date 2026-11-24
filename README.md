@@ -48,6 +48,8 @@ npx vercel@latest deploy --temporary -y
 
 CLI menampilkan URL aplikasi, URL klaim, dan masa berlaku. Setelah mengklaim proyek, masukkan variabel mode live di Vercel, jalankan migrasi untuk database tujuan, dan buat deployment baru. Jika VPS atau perangkat memakai MQTT, jalankan bridge di host yang selalu aktif.
 
+Untuk rilis otomatis, hubungkan repositori di **Settings → Git** dan pilih `main` sebagai **Production Branch**. Setiap push ke `main` memicu deployment Production dengan variabel yang sudah disimpan di Vercel.
+
 ## Kontrak integrasi ESP32
 
 Sinkronkan jam perangkat melalui NTP. Kirim waktu pengukuran dalam ISO 8601; jadwal harian memakai `Asia/Jakarta`. Permintaan HTTPS perangkat memakai header `Authorization: Bearer $DEVICE_TOKEN` dan `Content-Type: application/json` jika membawa JSON. API menolak pengiriman perangkat selama mode demo aktif.
