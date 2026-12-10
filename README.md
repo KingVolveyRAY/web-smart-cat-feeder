@@ -19,6 +19,14 @@ npm run build
 npm start
 ```
 
+## Webcam dan pemantauan nafsu makan
+
+Di **Kamera AI**, pilih **Webcam → Aktifkan webcam** dan arahkan kamera laptop ke area mangkuk. Browser membutuhkan izin kamera serta halaman HTTPS atau localhost. Model COCO-SSD diunduh saat pertama digunakan. Deteksi berjalan di browser dan video tetap di perangkat itu. Tab perlu terbuka untuk memantau kucing.
+
+Di **Pantau nafsu makan**, masukkan berat porsi yang ditimbang dan mulai sesi. Jika model melihat kucing saat sesi berjalan, deteksi ikut dicatat. Saat sesi selesai, timbang dan masukkan sisa pakan. Riwayat menampilkan pakan yang dimakan dan persentase dari porsi. Di bawah 50% ditandai sebagai asupan rendah, 50% hingga kurang dari 70% perlu dipantau, dan mulai 70% ditandai sebagai asupan baik. Indikator ini membantu melihat perubahan pola makan yang bisa didiskusikan dengan dokter hewan.
+
+Mode demo menyimpan catatan di browser. Mode live menyimpan histori per feeder di database dan memerlukan `npm run db:migrate` untuk membuat tabel sesi makan pada database yang sudah ada.
+
 ## Neon dan Vercel
 
 PawSense memakai PostgreSQL dan `DATABASE_URL` untuk penyimpanan mode live, mengikuti pola deployment Robotic-inventory-club. Buat database terpisah untuk PawSense. Jika ingin database dengan tautan klaim, CLI Neon menyediakan alur berikut. Tautan klaim dan masa berlakunya diberikan oleh Neon setelah proyek dibuat.

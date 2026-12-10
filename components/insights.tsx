@@ -4,9 +4,10 @@ import { memo, useEffect, useRef, useState } from "react";
 import {
   Chart, Filler, LineController, LineElement, PointElement, CategoryScale, LinearScale, Tooltip,
 } from "chart.js";
-import { Activity as ActivityIcon, ArrowUpRight, Camera, Maximize2, ScanLine } from "lucide-react";
+import { Activity as ActivityIcon, ArrowUpRight, Camera, Maximize2 } from "lucide-react";
 import { formatNumber, formatShortDate, formatTime, type Activity, type TrendDay } from "@/lib/model";
 import { Card, Heading, Status } from "./primitives";
+import { WebcamFeed } from "./webcam";
 
 Chart.register(LineController, LineElement, PointElement, CategoryScale, LinearScale, Filler, Tooltip);
 
@@ -117,15 +118,26 @@ export function Analytics({ trend }: { trend: TrendDay[] }) {
   );
 }
 
-export function CameraPanel({ snapshots, demo, onOpen }: { snapshots: Activity[]; demo: boolean; onOpen: () => void }) {
+export function CameraPanel({ snapshots, demo, canUseWebcam, onOpen, onCatSeen }: {
+  snapshots: Activity[];
+  demo: boolean;
+  canUseWebcam: boolean;
+  onOpen: () => void;
+  onCatSeen: () => void;
+}) {
+  const [webcamSelected, setWebcamSelected] = useState(false);
+  const webcam = canUseWebcam && webcamSelected;
   const current = snapshots[0];
   return (
     <Card className="camera-card" id="kamera" hover={false} delay={0.07}>
-      <div className="panel-heading">
-        <div><Heading lines={["Kamera AI"]} /><p>Snapshot dari ESP32-CAM</p></div>
-        <span className="panel-icon"><ScanLine size={19} /></span>
+      <div className="panel-heading camera-heading">
+        <div><Heading lines={["Kamera AI"]} /></div>
+        <div className="segmented" role="group" aria-label="Sumber kamera">
+          <button type="button" aria-pressed={!webcam} onClick={() => setWebcamSelected(false)}>Snapshot</button>
+          <button type="button" aria-pressed={webcam} disabled={!canUseWebcam} onClick={() => setWebcamSelected(true)}>Webcam</button>
+        </div>
       </div>
-      {current ? <>
+      {webcam ? <WebcamFeed onCatSeen={onCatSeen} /> : current ? <>
         <button className="camera-frame" type="button" aria-label="Buka galeri snapshot" onClick={onOpen}>
           {/* The live image is served by an authenticated, non-cacheable route. */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -139,7 +151,7 @@ export function CameraPanel({ snapshots, demo, onOpen }: { snapshots: Activity[]
           {current.confidence !== undefined && <Status dot={false}>{Math.round(current.confidence * 100)}% AI</Status>}
         </div>
         <button type="button" className="text-action camera-link" onClick={onOpen}>Riwayat snapshot <ArrowUpRight size={15} /></button>
-      </> : <div className="empty camera-empty"><Camera size={30} /><p>Belum ada snapshot.</p><small>Foto tampil saat kamera mengirim deteksi.</small></div>}
+      </> : <div className="empty camera-empty"><Camera size={30} /><p>Belum ada snapshot dari ESP32-CAM.</p></div>}
     </Card>
   );
 }

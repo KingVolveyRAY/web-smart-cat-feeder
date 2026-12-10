@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_MEAL_G } from "./meals";
 import { PORTION_MAX, PORTION_MIN } from "./model";
 
 const observedAt = z.iso.datetime({ offset: true }).refine(
@@ -32,6 +33,15 @@ export const scheduleSchema = z.strictObject({
 });
 
 export const idSchema = z.uuid();
+
+export const mealSchema = z.strictObject({
+  id: idSchema,
+  portionG: z.number().min(0.1).max(MAX_MEAL_G),
+  leftoverG: z.number().min(0).max(MAX_MEAL_G),
+  catSeen: z.boolean(),
+}).refine((meal) => meal.leftoverG <= meal.portionG, {
+  path: ["leftoverG"], message: "Sisa pakan maksimal sama dengan porsi.",
+});
 
 export const commandSchema = z.discriminatedUnion("kind", [
   z.strictObject({ id: idSchema, kind: z.literal("feed"), grams }),

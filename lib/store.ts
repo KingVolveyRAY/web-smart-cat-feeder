@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Pool, type PoolClient } from "pg";
 import { ApiError } from "./http";
+import { MEAL_HISTORY_LIMIT, type Meal, type MealInput } from "./meals";
 import {
   recentDays, TIME_ZONE, TELEMETRY_MAX_AGE,
   type Activity, type DashboardData, type DeviceCommand, type Schedule, type ScheduleInput, type Telemetry,
@@ -41,6 +42,35 @@ function database(config: LiveConfig) {
 
 const eventColumns = "id, kind, observed_at AS at, food_g, water_ml, dispensed_g, confidence, snapshot IS NOT NULL AS has_snapshot";
 const scheduleColumns = "id, time_of_day AS time, label, grams, enabled";
+const mealColumns = 'id, recorded_at AS at, portion_g AS "portionG", leftover_g AS "leftoverG", cat_seen AS "catSeen"';
+
+type MealRow = MealInput & { at: Date };
+
+function mealFromRow(row: MealRow): Meal {
+  return { ...row, at: row.at.toISOString() };
+}
+
+export async function getMeals(config: LiveConfig) {
+  const { rows } = await database(config).query<MealRow>(
+    "SELECT " + mealColumns + " FROM pawsense_meals WHERE device_id=$1 ORDER BY recorded_at DESC, id DESC LIMIT $2",
+    [config.deviceId, MEAL_HISTORY_LIMIT],
+  );
+  return rows.map(mealFromRow);
+}
+
+export async function saveMeal(config: LiveConfig, meal: MealInput) {
+  const { rows } = await database(config).query<MealRow>(
+    `INSERT INTO pawsense_meals (device_id, id, portion_g, leftover_g, cat_seen)
+     VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (device_id, id) DO UPDATE SET id=EXCLUDED.id
+     WHERE (pawsense_meals.portion_g, pawsense_meals.leftover_g, pawsense_meals.cat_seen) =
+           (EXCLUDED.portion_g, EXCLUDED.leftover_g, EXCLUDED.cat_seen)
+     RETURNING ${mealColumns}`,
+    [config.deviceId, meal.id, meal.portionG, meal.leftoverG, meal.catSeen],
+  );
+  if (!rows[0]) throw new ApiError(409, "Sesi makan sudah tersimpan dengan data berbeda.");
+  return mealFromRow(rows[0]);
+}
 
 function eventActivity(row: EventRow): Activity {
   return {

@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  ArrowUpRight, Bell, CalendarClock, Camera, ChevronRight, CircuitBoard, Droplet, History, LayoutGrid,
+  ArrowUpRight, Bell, CalendarClock, Camera, ChevronRight, CircuitBoard, Droplet, HeartPulse, History, LayoutGrid,
   LockKeyhole, PawPrint, Radio, Soup, Terminal, Waves, Wifi, WifiOff,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -15,6 +15,7 @@ const links = [
   { id: "jadwal", label: "Jadwal pakan", icon: CalendarClock },
   { id: "riwayat", label: "Riwayat", icon: History },
   { id: "kamera", label: "Kamera AI", icon: Camera },
+  { id: "nafsu-makan", label: "Nafsu makan", icon: HeartPulse },
   { id: "perangkat", label: "Perangkat", icon: CircuitBoard },
 ];
 

@@ -34,6 +34,19 @@ CREATE INDEX IF NOT EXISTS pawsense_events_history
 CREATE INDEX IF NOT EXISTS pawsense_events_snapshots
   ON pawsense_events (device_id, observed_at DESC) WHERE snapshot IS NOT NULL;
 
+CREATE TABLE IF NOT EXISTS pawsense_meals (
+  device_id text NOT NULL,
+  id uuid NOT NULL,
+  recorded_at timestamptz NOT NULL DEFAULT now(),
+  portion_g double precision NOT NULL CHECK (portion_g BETWEEN 0.1 AND 5000),
+  leftover_g double precision NOT NULL CHECK (leftover_g BETWEEN 0 AND portion_g),
+  cat_seen boolean NOT NULL,
+  PRIMARY KEY (device_id, id)
+);
+
+CREATE INDEX IF NOT EXISTS pawsense_meals_history
+  ON pawsense_meals (device_id, recorded_at DESC, id DESC);
+
 CREATE TABLE IF NOT EXISTS pawsense_commands (
   id uuid PRIMARY KEY,
   device_id text NOT NULL,

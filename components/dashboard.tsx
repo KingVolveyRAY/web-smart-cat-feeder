@@ -2,8 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle2, Info, LockKeyhole, TriangleAlert, X } from "lucide-react";
+import { webApi } from "@/lib/dashboard-client";
 import { emptyDashboard } from "@/lib/demo";
+import type { MealDraft } from "@/lib/meals";
 import { deviceIsOnline, PORTION_MAX, PORTION_MIN, type Activity, type DashboardData, type DeviceCommand, type Schedule, type ScheduleInput } from "@/lib/model";
+import { AppetitePanel } from "./appetite";
 import { Analytics, CameraPanel } from "./insights";
 import { DevicePanel, HistoryPanel, Schedules } from "./management";
 import { Hero, Sidebar, TelemetryCards, Topbar, makeAlerts } from "./overview";
@@ -28,15 +31,6 @@ function readDemo(initial: DashboardData): DashboardData {
   }
 }
 
-async function webApi(path = "", method = "GET", data?: unknown) {
-  return fetch("/api/dashboard" + path, {
-    method, cache: "no-store",
-    signal: AbortSignal.timeout(12_000),
-    headers: data === undefined ? undefined : { "Content-Type": "application/json" },
-    body: data === undefined ? undefined : JSON.stringify(data),
-  });
-}
-
 async function apiAction(path: string, method: string, data?: unknown) {
   const response = await webApi(path, method, data);
   if (!response.ok) {
@@ -58,6 +52,7 @@ export function Dashboard({ initial, renderedAt }: { initial: DashboardData; ren
   const [notice, setNotice] = useState<Notice | null>(null);
   const [authorized, setAuthorized] = useState(false);
   const [loadError, setLoadError] = useState("");
+  const [mealDraft, setMealDraft] = useState<MealDraft | null>(null);
   const actionPending = useRef(false);
   const commandAttempt = useRef<{ payload: string; id: string } | null>(null);
   const refreshVersion = useRef(0);
@@ -70,6 +65,7 @@ export function Dashboard({ initial, renderedAt }: { initial: DashboardData; ren
       if (version !== refreshVersion.current) return;
       if (response.status === 401) {
         setAuthorized(false);
+        setMealDraft(null);
         setData(emptyDashboard(initial.deviceId));
         setLoadError("");
       } else if (!response.ok) {
@@ -88,7 +84,7 @@ export function Dashboard({ initial, renderedAt }: { initial: DashboardData; ren
     const updateTime = () => setNow(new Date());
     const enableNavigation = () => {
       const id = location.hash.slice(1);
-      if (["ringkasan", "jadwal", "riwayat", "kamera", "perangkat"].includes(id)) setCurrent(id);
+      if (["ringkasan", "jadwal", "riwayat", "kamera", "nafsu-makan", "perangkat"].includes(id)) setCurrent(id);
     };
     updateTime();
     enableNavigation();
@@ -117,6 +113,10 @@ export function Dashboard({ initial, renderedAt }: { initial: DashboardData; ren
   }, [notice]);
 
   const online = demo || deviceIsOnline(data.telemetry, now);
+  const canRecordMeal = demo || authorized;
+  const markCatSeen = useCallback(() => {
+    setMealDraft((draft) => draft && !draft.catSeen ? { ...draft, catSeen: true } : draft);
+  }, []);
   const alerts = makeAlerts(data, online, authorized);
   const open = (next: Modal) => {
     commandAttempt.current = null;
@@ -220,8 +220,12 @@ export function Dashboard({ initial, renderedAt }: { initial: DashboardData; ren
           <TelemetryCards telemetry={data.telemetry} demo={demo} online={online} />
           <div className="dashboard-grid insights-grid">
             <Analytics trend={data.trend} />
-            <CameraPanel snapshots={data.snapshots} demo={demo} onOpen={() => open({ kind: "snapshots" })} />
+            <CameraPanel snapshots={data.snapshots} demo={demo} canUseWebcam={canRecordMeal} onCatSeen={markCatSeen}
+              onOpen={() => open({ kind: "snapshots" })} />
           </div>
+          <AppetitePanel key={canRecordMeal ? "meals:" + initial.deviceId : "locked"} deviceId={initial.deviceId}
+            demo={demo} canRecord={canRecordMeal} draft={mealDraft} onDraftChange={setMealDraft}
+            onLogin={() => open({ kind: "login" })} />
           <div className="dashboard-grid management-grid">
             <Schedules schedules={data.schedules} now={now} busy={busy} onEdit={(item) => requireSession({ kind: "schedule", item })}
               onToggle={toggleSchedule} onDelete={(item) => requireSession({ kind: "delete", item })} />

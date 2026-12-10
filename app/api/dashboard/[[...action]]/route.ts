@@ -4,8 +4,8 @@ import { liveConfig } from "@/lib/config";
 import {
   ApiError, equalSecret, hasSession, json, parseJson, requireSameOrigin, respond, sessionResponse,
 } from "@/lib/http";
-import { enqueueCommand, getDashboard, getSnapshot, removeSchedule, saveSchedule } from "@/lib/store";
-import { commandSchema, idSchema, scheduleSchema } from "@/lib/validation";
+import { enqueueCommand, getDashboard, getMeals, getSnapshot, removeSchedule, saveMeal, saveSchedule } from "@/lib/store";
+import { commandSchema, idSchema, mealSchema, scheduleSchema } from "@/lib/validation";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -32,6 +32,10 @@ function handle(request: NextRequest, context: Context) {
     if (!hasSession(request, config.accessKey)) throw new ApiError(401, "Masuk untuk mengakses perangkat.");
 
     if (!action.length && method === "GET") return json(await getDashboard(config));
+    if (resource === "meals" && action.length === 1) {
+      if (method === "GET") return json(await getMeals(config));
+      if (method === "POST") return json(await saveMeal(config, await parseJson(request, mealSchema)), 201);
+    }
     if (resource === "schedules") {
       if (action.length === 1 && method === "POST") {
         return json(await saveSchedule(config, await parseJson(request, scheduleSchema)), 201);
