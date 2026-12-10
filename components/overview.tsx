@@ -4,7 +4,7 @@ import {
   ArrowUpRight, Bell, CalendarClock, Camera, ChevronRight, CircuitBoard, Droplet, HeartPulse, History, LayoutGrid,
   LockKeyhole, PawPrint, Radio, Soup, Terminal, Waves, Wifi, WifiOff,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import {
   formatDate, formatNumber, formatTime, WATER_ALERT_LEVEL, type DashboardData, type Telemetry,
 } from "@/lib/model";
@@ -123,9 +123,34 @@ export function Topbar({ current, demo, online, now, alerts, authorized, onNavig
   );
 }
 
+const catGreetingMs = 2600;
+
+function CatGreeting() {
+  const [active, setActive] = useState(false);
+
+  useEffect(() => {
+    if (!active) return;
+    const timer = window.setTimeout(() => setActive(false), catGreetingMs);
+    return () => window.clearTimeout(timer);
+  }, [active]);
+
+  return (
+    <>
+      <div className="hero-cat-visit" data-active={active} aria-hidden="true"
+        style={{ "--hero-cat-duration": catGreetingMs + "ms" } as CSSProperties}>
+        <div className="hero-cat-sprite"><span className="hero-cat-lick" /></div>
+      </div>
+      <button className="button quiet compact hero-greet" type="button" onClick={() => setActive(true)}>
+        <PawPrint size={16} /> Sapa kucing
+      </button>
+    </>
+  );
+}
+
 export function Hero({ onFeed, onNavigate }: { onFeed: () => void; onNavigate: (id: string) => void }) {
   return (
     <section className="hero" id="ringkasan" aria-labelledby="hero-title">
+      <div className="hero-scene" aria-hidden="true" />
       <div className="hero-content">
         <span className="hero-kicker"><span /> SMART FEEDER &amp; WATERER</span>
         <Heading className="hero-title" level={1} id="hero-title" lines={["Pantau si kecil,", "dari mana saja."]} />
@@ -135,6 +160,7 @@ export function Hero({ onFeed, onNavigate }: { onFeed: () => void; onNavigate: (
           <a className="button quiet" href="#kamera" onClick={() => onNavigate("kamera")}><Camera size={17} /> Lihat kamera</a>
         </div>
       </div>
+      <CatGreeting />
     </section>
   );
 }

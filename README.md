@@ -1,17 +1,65 @@
 # PawSense
 
-Dashboard IoT untuk Smart Cat Feeder & Waterer Kelompok 10. Dashboard memantau berat pakan dan volume air dari dual load cell lewat panel OLED Pakan dan OLED Air, serta level tangki, pompa, ulir anti-macet, dan interlock tutup pakan. Pengguna dapat mengirim perintah pakan dan pompa, mengatur jadwal harian WIB, serta melihat snapshot ESP32-CAM dan grafik konsumsi 7 atau 14 hari.
+[![PawSense Smart Cat Feeder & Waterer](public/images/hero.webp)](https://web-smart-cat-feeder.vercel.app/)
+
+**Smart Cat Feeder & Waterer · Kelompok 10**
+
+PawSense adalah dashboard IoT untuk memantau pakan dan air minum kucing dari jarak jauh. Pemilik bisa melihat data sensor, memberi pakan, mengatur jadwal harian WIB, dan mencatat pola makan. ESP32 menangani sensor dan aktuator di perangkat.
+
+[Buka dashboard PawSense](https://web-smart-cat-feeder.vercel.app/) · [Mulai lokal](#jalankan-di-komputer-pengembangan) · [Konfigurasi live](#neon-dan-vercel) · [Integrasi ESP32](#kontrak-api-esp32)
+
+## Fitur dashboard
+
+| Fitur | Yang bisa dilakukan |
+| --- | --- |
+| **Ringkasan perangkat** | Lihat berat pakan dan volume air pada panel OLED, persentase tangki, pompa, ulir pakan, dan interlock tutup. |
+| **Pakan dan pompa** | Kirim perintah manual, atur jadwal pakan harian, dan lihat konfirmasi ESP32 di riwayat. |
+| **Kamera AI** | Buka snapshot ESP32-CAM atau gunakan webcam laptop untuk mendeteksi kucing di area mangkuk. |
+| **Nafsu makan** | Bandingkan porsi dengan sisa pakan per sesi dan pantau asupan rendah yang berulang. |
+| **Tren konsumsi** | Lihat grafik konsumsi pakan dan air sepanjang 7 atau 14 hari. |
+
+Di banner dashboard, tekan **Sapa kucing** untuk memainkan animasi singkat. Pengaturan kurangi gerakan menampilkan pose statis.
+
+## Arsitektur
+
+```mermaid
+flowchart LR
+    subgraph Browser["Browser pemilik"]
+        Webcam["Webcam laptop"] --> Model["Deteksi kucing COCO-SSD"]
+        Model --> Dashboard["Dashboard PawSense"]
+    end
+    Dashboard <-->|Data dan kontrol| API["API Next.js di Vercel"]
+    ESP32["ESP32 dan sensor"] <-->|HTTPS| API
+    ESP32 <-->|MQTT opsional| Bridge["Bridge MQTT"]
+    Bridge <-->|HTTPS| API
+    API <-->|SQL| Neon["PostgreSQL di Neon"]
+```
+
+Browser mengolah video webcam dan mengirim catatan sesi makan ke API setelah pemilik menyimpannya. ESP32 mengirim telemetri serta mengambil jadwal dan perintah. API menyimpan data dan konfirmasi perangkat di PostgreSQL.
+
+## Tech stack
+
+| Bagian | Teknologi |
+| --- | --- |
+| **Dashboard** | ![Next.js](https://img.shields.io/badge/Next.js-000000?style=flat-square&logo=nextdotjs&logoColor=white) ![React](https://img.shields.io/badge/React-20232A?style=flat-square&logo=react&logoColor=61DAFB) ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white) |
+| **Runtime dan validasi** | ![Node.js 24](https://img.shields.io/badge/Node.js-24-417E38?style=flat-square&logo=nodedotjs&logoColor=white) ![Zod](https://img.shields.io/badge/Zod-3E67B1?style=flat-square&logo=zod&logoColor=white) |
+| **Grafik dan animasi** | ![Chart.js](https://img.shields.io/badge/Chart.js-E4507C?style=flat-square&logo=chartdotjs&logoColor=white) ![GSAP](https://img.shields.io/badge/GSAP-1E3320?style=flat-square&logo=gsap&logoColor=88CE02) · Motion |
+| **Deteksi kucing** | ![TensorFlow.js](https://img.shields.io/badge/TensorFlow.js-D66700?style=flat-square&logo=tensorflow&logoColor=white) · COCO-SSD |
+| **Database dan hosting** | ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=flat-square&logo=postgresql&logoColor=white) ![Neon](https://img.shields.io/badge/Neon-064E3B?style=flat-square&logo=neon&logoColor=white) ![Vercel](https://img.shields.io/badge/Vercel-000000?style=flat-square&logo=vercel&logoColor=white) |
+| **Perangkat** | ![ESP32](https://img.shields.io/badge/ESP32-C91E23?style=flat-square&logo=espressif&logoColor=white) ![MQTT](https://img.shields.io/badge/MQTT-660066?style=flat-square&logo=mqtt&logoColor=white) · API HTTPS |
 
 ## Jalankan di komputer pengembangan
 
-Gunakan Node.js 24.
+Gunakan **Node.js 24**. Instal dependensi dari lockfile dan jalankan server pengembangan.
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Buka `http://localhost:3000`. Tanpa konfigurasi tambahan, mode demo memakai data contoh dan foto ilustrasi. Perubahan jadwal, percobaan pakan, dan status pompa demo tersimpan di browser ini. Jadwal demo dapat diedit dan menampilkan waktu berikutnya. Eksekusi jadwal terjadi di firmware saat perangkat telah terhubung.
+Buka [http://localhost:3000](http://localhost:3000). Dengan konfigurasi bawaan, mode demo memakai data contoh dan foto ilustrasi. Perubahan jadwal, simulasi pemberian pakan, status pompa, dan catatan makan demo tersimpan di browser. Jadwal demo dapat diedit dan menampilkan waktu berikutnya. Firmware menangani eksekusi jadwal pada perangkat yang terhubung.
+
+Untuk memeriksa dan menjalankan build produksi secara lokal, gunakan perintah berikut.
 
 ```sh
 npm run typecheck
@@ -21,56 +69,95 @@ npm start
 
 ## Webcam dan pemantauan nafsu makan
 
-Di **Kamera AI**, pilih **Webcam → Aktifkan webcam** dan arahkan kamera laptop ke area mangkuk. Browser membutuhkan izin kamera serta halaman HTTPS atau localhost. Model COCO-SSD diunduh saat pertama digunakan. Deteksi berjalan di browser dan video tetap di perangkat itu. Tab perlu terbuka untuk memantau kucing.
+1. Di **Kamera AI**, pilih **Webcam → Aktifkan webcam** dan arahkan kamera ke area mangkuk. Halaman membutuhkan HTTPS atau localhost serta izin kamera di browser.
+2. Di **Pantau nafsu makan**, timbang pakan yang diberikan, masukkan beratnya, lalu pilih **Mulai sesi**.
+3. Saat sesi selesai, timbang dan masukkan sisa pakan. Simpan hasil untuk melihat jumlah yang dimakan, persentase dari porsi, dan indikator asupan.
 
-Di **Pantau nafsu makan**, masukkan berat porsi yang ditimbang dan mulai sesi. Jika model melihat kucing saat sesi berjalan, deteksi ikut dicatat. Saat sesi selesai, timbang dan masukkan sisa pakan. Riwayat menampilkan pakan yang dimakan dan persentase dari porsi. Di bawah 50% ditandai sebagai asupan rendah, 50% hingga kurang dari 70% perlu dipantau, dan mulai 70% ditandai sebagai asupan baik. Indikator ini membantu melihat perubahan pola makan yang bisa didiskusikan dengan dokter hewan.
+COCO-SSD diunduh saat webcam digunakan. Deteksi berjalan di browser, video tetap di perangkat, dan tab perlu terbuka saat pemantauan. Jika model mendeteksi kucing selama sesi, hasil deteksinya ikut tercatat. Pengisian berat manual bisa dipakai ketika load cell belum terpasang.
 
-Mode demo menyimpan catatan di browser. Mode live menyimpan histori per feeder di database dan memerlukan `npm run db:migrate` untuk membuat tabel sesi makan pada database yang sudah ada.
+| Contoh porsi | Sisa | Dimakan | Indikator |
+| ---: | ---: | ---: | --- |
+| 50 g | 30 g | 20 g (40%) | Asupan rendah |
+| 50 g | 15 g | 35 g (70%) | Asupan baik |
+| 50 g | 10 g | 40 g (80%) | Asupan baik |
+
+Asupan di bawah 50% ditandai rendah, 50% hingga kurang dari 70% perlu dipantau, dan mulai 70% ditandai baik. Dashboard menyoroti asupan rendah dalam dua sesi berturut-turut. Gunakan indikator untuk memantau pola makan dan diskusikan perubahan yang berulang dengan dokter hewan.
+
+Mode demo memakai penyimpanan browser. Mode live menyimpan riwayat per feeder di database. Jalankan `npm run db:migrate` pada database yang sudah ada untuk menyiapkan tabel sesi makan.
+
+## Struktur repositori
+
+| Lokasi | Isi |
+| --- | --- |
+| [`app/`](app/) | Halaman, gaya visual, serta API dashboard dan ESP32 |
+| [`components/`](components/) | UI dashboard, webcam, grafik, dan sesi makan |
+| [`lib/`](lib/) | Tipe data, validasi payload, aturan asupan, dan akses database |
+| [`db/schema.sql`](db/schema.sql) | Tabel telemetri, jadwal, event, perintah, dan sesi makan |
+| [`scripts/`](scripts/) | Migrasi database dan bridge MQTT |
 
 ## Neon dan Vercel
 
-PawSense memakai PostgreSQL dan `DATABASE_URL` untuk penyimpanan mode live, mengikuti pola deployment Robotic-inventory-club. Buat database terpisah untuk PawSense. Jika ingin database dengan tautan klaim, CLI Neon menyediakan alur berikut. Tautan klaim dan masa berlakunya diberikan oleh Neon setelah proyek dibuat.
+### Konfigurasi mode live
+
+Buat database Neon untuk PawSense. Untuk database yang sudah tersedia, salin connection string ber-TLS dari **Connect** ke `DATABASE_URL`. Simpan konfigurasi lokal di `.env.local` dengan [.env.example](.env.example) sebagai acuan.
+
+| Variabel | Kegunaan |
+| --- | --- |
+| `IOT_MODE` | `demo` untuk simulasi atau `live` untuk perangkat nyata |
+| `DATABASE_URL` | Connection string PostgreSQL ber-TLS dari Neon |
+| `DEVICE_ID` | ID feeder, misalnya `feeder-01` |
+| `DASHBOARD_ACCESS_KEY` | Kunci operator acak dengan minimal 24 karakter |
+| `DEVICE_TOKEN` | Kunci ESP32 acak dengan minimal 24 karakter dan berbeda dari kunci operator |
+
+Buat masing-masing kunci dengan `openssl rand -hex 32`. Dashboard live meminta login untuk menampilkan data, snapshot, dan kontrol perangkat. Pada ESP32, gunakan `DEVICE_TOKEN` untuk autentikasi API.
+
+Jalankan migrasi untuk database yang dipakai aplikasi.
+
+```sh
+npm run db:migrate
+```
+
+Jika ingin membuat database Neon dengan tautan klaim, gunakan CLI berikut. Neon menampilkan tautan klaim dan masa berlakunya.
 
 ```sh
 npx neon@latest claim create --project-name pawsense --file=.env.local
 npm run db:migrate
 ```
 
-Untuk database Neon yang sudah ada, masukkan connection string ber-TLS dari panel **Connect** ke `DATABASE_URL` di `.env.local`, lalu jalankan migrasi yang sama. Simpan variabel konfigurasi di `.env.local` saat pengembangan dan di **Environment Variables** Vercel untuk deployment.
+### Deployment otomatis
 
-| Nama | Kegunaan |
-| --- | --- |
-| `IOT_MODE` | `demo` untuk halaman publik simulasi, atau `live` untuk perangkat nyata |
-| `DATABASE_URL` | Connection string Neon untuk database PawSense |
-| `DEVICE_ID` | ID satu feeder yang dilayani deployment ini, misalnya `feeder-01` |
-| `DASHBOARD_ACCESS_KEY` | Kunci operator acak, minimal 24 karakter |
-| `DEVICE_TOKEN` | Kunci perangkat acak yang berbeda, minimal 24 karakter |
+1. Hubungkan repositori GitHub ke Vercel dengan preset **Next.js** dan Node.js 24.
+2. Di **Settings → Git**, pilih `main` sebagai **Production Branch**.
+3. Atur variabel mode live di **Environment Variables**, lalu migrasikan database target. Gunakan database terpisah untuk Preview dan Production.
 
-Buat masing-masing kunci dengan `openssl rand -hex 32`. Dashboard live mengharuskan login untuk menampilkan data, snapshot, dan kontrol. Simpan kredensial di pengaturan server dan gunakan database terpisah untuk Preview dan Production.
+Setelah pemeriksaan lulus, push perubahan ke `main` untuk memicu deployment Production. Jika [skema database](db/schema.sql) berubah, jalankan migrasi pada database tujuan sebelum merilis kode yang membutuhkan tabel baru.
 
-Impor checkout ke Vercel dengan preset **Next.js** dan Node.js 24, atau gunakan CLI. Untuk deployment demo sementara dengan tautan klaim, jalankan CLI dari direktori proyek yang belum terhubung ke Vercel.
+<details>
+<summary>Deployment demo sementara dengan CLI Vercel</summary>
+
+Dari direktori proyek yang belum terhubung ke Vercel, jalankan perintah berikut.
 
 ```sh
 npx vercel@latest deploy --temporary -y
 ```
 
-CLI menampilkan URL aplikasi, URL klaim, dan masa berlaku. Setelah mengklaim proyek, masukkan variabel mode live di Vercel, jalankan migrasi untuk database tujuan, dan buat deployment baru. Jika VPS atau perangkat memakai MQTT, jalankan bridge di host yang selalu aktif.
+CLI menampilkan URL aplikasi, URL klaim, dan masa berlaku. Setelah proyek diklaim, isi variabel mode live dan jalankan migrasi sebelum deployment baru.
 
-Untuk rilis otomatis, hubungkan repositori di **Settings → Git** dan pilih `main` sebagai **Production Branch**. Setiap push ke `main` memicu deployment Production dengan variabel yang sudah disimpan di Vercel.
+</details>
 
-## Kontrak integrasi ESP32
+## Kontrak API ESP32
 
-Sinkronkan jam perangkat melalui NTP. Kirim waktu pengukuran dalam ISO 8601; jadwal harian memakai `Asia/Jakarta`. Permintaan HTTPS perangkat memakai header `Authorization: Bearer $DEVICE_TOKEN` dan `Content-Type: application/json` jika membawa JSON. API menolak pengiriman perangkat selama mode demo aktif.
+Sinkronkan jam ESP32 melalui NTP. Waktu pengukuran memakai ISO 8601 dan jadwal harian memakai `Asia/Jakarta`. Saat mode live aktif, kirim header `Authorization: Bearer $DEVICE_TOKEN`. Tambahkan `Content-Type: application/json` untuk permintaan dengan body JSON.
 
 | Endpoint | Operasi |
 | --- | --- |
 | `POST /api/device/telemetry` | Kirim telemetri terbaru. Pengukuran yang lebih lama diabaikan. |
-| `POST /api/device/events` | Catat konsumsi, deteksi kamera, jadwal yang dieksekusi, atau kemacetan. ID event yang sama tidak digandakan. |
+| `POST /api/device/events` | Catat konsumsi, deteksi kamera, jadwal yang dieksekusi, atau kemacetan. ID event yang sama dicatat sekali. |
 | `GET /api/device/schedules` | Ambil `{ timeZone, schedules }` dengan ID, nama, jam `HH:mm`, porsi `grams`, dan `enabled`. Simpan jadwal di firmware. |
-| `POST /api/device/commands` | Ambil maksimal satu perintah `{ id, kind, expiresAt, grams atau enabled }`. Jawaban memakai wadah `{ commands: [...] }`. |
-| `POST /api/device/ack` | Konfirmasi `{ id, status: "completed" atau "failed", dispensedG? }`. Untuk pengeluaran pakan yang selesai, kirim berat aktual `dispensedG`. |
+| `POST /api/device/commands` | Ambil maksimal satu perintah dengan `id`, `kind`, `expiresAt`, dan `grams` atau `enabled`. Respons berbentuk `{ commands: [...] }`. |
+| `POST /api/device/ack` | Kirim `id` dan `status` dengan nilai `completed` atau `failed`. Sertakan berat aktual `dispensedG` untuk pengeluaran pakan yang selesai. |
 
-Contoh payload telemetri.
+### Contoh telemetri
 
 ```json
 {
@@ -87,9 +174,9 @@ Contoh payload telemetri.
 }
 ```
 
-`waterLevel` memakai persen. `waterMl` adalah volume pada wadah. Nilai `uvFood` dan `uvWater` bisa `active`, `off`, atau `fault`; nilai `auger` bisa `idle`, `feeding`, `reversing`, atau `jammed`. `rssi` bersifat opsional. Status offline ditampilkan setelah 30 detik tanpa pengukuran baru.
+`waterLevel` memakai persen dan `waterMl` menunjukkan volume pada wadah. Nilai `uvFood` dan `uvWater` bisa `active`, `off`, atau `fault`. Nilai `auger` bisa `idle`, `feeding`, `reversing`, atau `jammed`. `rssi` bersifat opsional. Dashboard menampilkan status offline setelah 30 detik tanpa telemetri terbaru.
 
-Contoh event konsumsi terukur.
+### Contoh event konsumsi terukur
 
 ```json
 {
@@ -101,14 +188,15 @@ Contoh event konsumsi terukur.
 }
 ```
 
-- `cat_detected` dan `feeding_verified` menerima `confidence` (0–1) dan `snapshotJpeg` (JPEG base64 tanpa prefiks data URL, maksimal 192 KiB setelah dekode). `feeding_verified` juga bisa mencatat jumlah konsumsi terukur.
-- Untuk `scheduled_feed`, kirim `dispensedG`. Gunakan `jam` untuk mencatat kemacetan. Grafik menghitung konsumsi dari `consumption` dan `feeding_verified` saja. Kirim setiap delta konsumsi hanya sekali meski kamera dan sensor sama-sama melaporkannya.
-- `kind: "feed"` memakai target penambahan `grams` antara 10 dan 100. `kind: "pump"` memakai status tujuan `enabled`. Di mode live, perintah mengikuti konfirmasi perangkat di riwayat. Perintah memiliki masa berlaku dua menit dan dapat dikirim ulang sesudah 15 detik jika belum dikonfirmasi.
-- Firmware perlu menyimpan ID perintah yang sudah mulai diproses secara persisten, menolak perintah kedaluwarsa, dan mengirim ulang konfirmasi untuk duplikat. Jadwal juga perlu dijalankan sekali per ID per tanggal setempat. Kalibrasi takaran, proteksi motor, batas isi mangkuk, serta interlock UV-C tetap dijalankan di perangkat. Dashboard menampilkan status interlock tutup pakan. API telemetri tetap menerima kolom UV-C yang dikirim firmware.
+- `cat_detected` dan `feeding_verified` menerima `confidence` (0–1) dan `snapshotJpeg` (JPEG base64 tanpa prefiks data URL, maksimal 192 KiB setelah dekode). `feeding_verified` juga bisa mencatat konsumsi terukur.
+- Untuk `scheduled_feed`, kirim `dispensedG`. Gunakan `jam` untuk mencatat kemacetan. Grafik menjumlahkan event `consumption` dan `feeding_verified`. Kirim setiap delta konsumsi hanya sekali meski kamera dan sensor sama-sama melaporkannya.
+- Perintah `feed` memakai target `grams` dari 10 hingga 100. Perintah `pump` memakai `enabled`. Riwayat menampilkan konfirmasi perangkat pada mode live. Perintah berlaku selama dua menit dan dapat dikirim ulang sesudah 15 detik jika belum dikonfirmasi.
+- Simpan ID perintah yang sudah mulai diproses secara persisten. Abaikan perintah kedaluwarsa dan kirim ulang konfirmasi untuk duplikat. Jalankan setiap jadwal sekali per ID per tanggal setempat.
+- Firmware menangani kalibrasi takaran, proteksi motor, batas isi mangkuk, dan interlock UV-C. Dashboard menampilkan status interlock tutup pakan, dan API tetap menerima kolom UV-C dari firmware.
 
 ### Opsi broker MQTT
 
-Jalankan `npm run mqtt:bridge` dengan `DASHBOARD_URL`, `DEVICE_ID`, `DEVICE_TOKEN`, `MQTT_URL` (`mqtts://` atau `wss://`), dan bila diperlukan `MQTT_USERNAME` serta `MQTT_PASSWORD`. Gunakan ACL broker agar feeder hanya dapat menerbitkan ke tiga topik masuk dan membaca dua topik keluar di bawah ID-nya. Konfigurasi contoh tersedia di `.env.example`.
+Jalankan `npm run mqtt:bridge` di host yang selalu aktif dengan `DASHBOARD_URL`, `DEVICE_ID`, `DEVICE_TOKEN`, dan `MQTT_URL` (`mqtts://` atau `wss://`). Isi `MQTT_USERNAME` serta `MQTT_PASSWORD` jika broker membutuhkannya. Gunakan ACL broker untuk membatasi feeder ke topik masuk dan keluar miliknya. Konfigurasi contoh ada di [.env.example](.env.example).
 
 | Topik dalam `pawsense/{DEVICE_ID}/` | Arah | Payload |
 | --- | --- | --- |
@@ -116,6 +204,6 @@ Jalankan `npm run mqtt:bridge` dengan `DASHBOARD_URL`, `DEVICE_ID`, `DEVICE_TOKE
 | `events` | ESP32 → bridge | JSON event dan snapshot |
 | `ack` | ESP32 → bridge | JSON konfirmasi perintah |
 | `commands` | Bridge → ESP32 | Satu perintah JSON per pesan, tanpa retain |
-| `schedules` | Bridge → ESP32 | `{ timeZone, schedules }`, retained, ganti daftar lokal |
+| `schedules` | Bridge → ESP32 | `{ timeZone, schedules }`, retained, mengganti daftar lokal |
 
-Gunakan QoS 1. ESP32 yang memakai API HTTPS langsung mengambil jadwal dan perintah sendiri. Untuk koneksi MQTT, bridge menyinkronkan jadwal dan perintah melalui API, sementara browser memperbarui tampilan kira-kira setiap 3,5 detik. Target latensi perangkat pada proposal perlu diukur pada integrasi hardware.
+Gunakan QoS 1. Untuk koneksi HTTPS langsung, ESP32 mengambil jadwal dan perintah sendiri. Untuk MQTT, bridge menyinkronkan keduanya lewat API. Browser memperbarui tampilan kira-kira setiap 3,5 detik. Ukur latensi perangkat saat integrasi hardware.
