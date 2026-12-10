@@ -1,6 +1,6 @@
 # PawSense
 
-Dashboard IoT untuk Smart Cat Feeder & Waterer Kelompok 10. Dashboard memantau berat pakan dan volume air dari dual load cell, level tangki, pompa, ulir anti-macet, kedua kanal UV-C, dan interlock tutup pakan. Pengguna dapat mengirim perintah pakan dan pompa, mengatur jadwal harian WIB, serta melihat snapshot ESP32-CAM dan grafik konsumsi 7 atau 14 hari.
+Dashboard IoT untuk Smart Cat Feeder & Waterer Kelompok 10. Dashboard memantau berat pakan dan volume air dari dual load cell lewat panel OLED Pakan dan OLED Air, serta level tangki, pompa, ulir anti-macet, dan interlock tutup pakan. Pengguna dapat mengirim perintah pakan dan pompa, mengatur jadwal harian WIB, serta melihat snapshot ESP32-CAM dan grafik konsumsi 7 atau 14 hari.
 
 ## Jalankan di komputer pengembangan
 
@@ -96,7 +96,7 @@ Contoh event konsumsi terukur.
 - `cat_detected` dan `feeding_verified` menerima `confidence` (0–1) dan `snapshotJpeg` (JPEG base64 tanpa prefiks data URL, maksimal 192 KiB setelah dekode). `feeding_verified` juga bisa mencatat jumlah konsumsi terukur.
 - Untuk `scheduled_feed`, kirim `dispensedG`. Gunakan `jam` untuk mencatat kemacetan. Grafik menghitung konsumsi dari `consumption` dan `feeding_verified` saja. Kirim setiap delta konsumsi hanya sekali meski kamera dan sensor sama-sama melaporkannya.
 - `kind: "feed"` memakai target penambahan `grams` antara 10 dan 100. `kind: "pump"` memakai status tujuan `enabled`. Di mode live, perintah mengikuti konfirmasi perangkat di riwayat. Perintah memiliki masa berlaku dua menit dan dapat dikirim ulang sesudah 15 detik jika belum dikonfirmasi.
-- Firmware perlu menyimpan ID perintah yang sudah mulai diproses secara persisten, menolak perintah kedaluwarsa, dan mengirim ulang konfirmasi untuk duplikat. Jadwal juga perlu dijalankan sekali per ID per tanggal setempat. Kalibrasi takaran, proteksi motor, batas isi mangkuk, serta interlock UV-C tetap dijalankan di perangkat. Dashboard hanya menampilkan status UV-C dan interlock.
+- Firmware perlu menyimpan ID perintah yang sudah mulai diproses secara persisten, menolak perintah kedaluwarsa, dan mengirim ulang konfirmasi untuk duplikat. Jadwal juga perlu dijalankan sekali per ID per tanggal setempat. Kalibrasi takaran, proteksi motor, batas isi mangkuk, serta interlock UV-C tetap dijalankan di perangkat. Dashboard menampilkan status interlock tutup pakan. API telemetri tetap menerima kolom UV-C yang dikirim firmware.
 
 ### Opsi broker MQTT
 

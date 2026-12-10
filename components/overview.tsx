@@ -2,7 +2,7 @@
 
 import {
   ArrowUpRight, Bell, CalendarClock, Camera, ChevronRight, CircuitBoard, Droplet, History, LayoutGrid,
-  LockKeyhole, PawPrint, Radio, ShieldCheck, Soup, Terminal, Waves, Wifi, WifiOff,
+  LockKeyhole, PawPrint, Radio, Soup, Terminal, Waves, Wifi, WifiOff,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import {
@@ -73,7 +73,6 @@ export function makeAlerts(data: DashboardData, online: boolean, authorized: boo
     if (telemetry.waterLevel < WATER_ALERT_LEVEL) alerts.push("Level tangki air di bawah 20%. Isi ulang air minum.");
     if (telemetry.auger === "jammed") alerts.push("Ulir pakan terdeteksi macet. Periksa perangkat.");
     if (!telemetry.lidClosed) alerts.push("Tutup tangki pakan terbuka. Periksa interlock di perangkat.");
-    if (telemetry.uvFood === "fault" || telemetry.uvWater === "fault") alerts.push("Perangkat melaporkan gangguan UV-C.");
   }
   return alerts;
 }
@@ -139,13 +138,13 @@ export function Hero({ onFeed, onNavigate }: { onFeed: () => void; onNavigate: (
   );
 }
 
-function Metric({ icon, label, value, unit, detail, tone, progress, delay }: {
-  icon: ReactNode; label: string; value: string; unit?: string; detail: ReactNode; tone: string; progress?: number; delay: number;
+function Metric({ icon, label, value, unit, detail, tone, progress, delay, oled = false }: {
+  icon: ReactNode; label: string; value: string; unit?: string; detail: ReactNode; tone: string; progress?: number; delay: number; oled?: boolean;
 }) {
   return (
     <Card className={"metric tone-" + tone} delay={delay}>
       <div className="metric-top"><span className="metric-icon">{icon}</span><span>{label}</span></div>
-      <div className="metric-value">{value}{unit && <small>{unit}</small>}</div>
+      <div className={oled ? "metric-value oled-readout" : "metric-value"}>{value}{unit && <small>{unit}</small>}</div>
       {progress !== undefined && <div className="meter" role="meter" aria-label={label}
         aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress)}>
         <span style={{ width: progress + "%" }} />
@@ -156,8 +155,6 @@ function Metric({ icon, label, value, unit, detail, tone, progress, delay }: {
 }
 
 export function TelemetryCards({ telemetry, demo, online }: { telemetry: Telemetry | null; demo: boolean; online: boolean }) {
-  const lampFault = telemetry?.uvFood === "fault" || telemetry?.uvWater === "fault";
-  const lampOn = telemetry?.uvFood === "active" || telemetry?.uvWater === "active";
   const tankLow = telemetry !== null && telemetry.waterLevel < WATER_ALERT_LEVEL;
 
   return (
@@ -169,16 +166,15 @@ export function TelemetryCards({ telemetry, demo, online }: { telemetry: Telemet
         </span>
       </div>
       <div className="metrics-grid">
-        <Metric icon={<Soup size={21} />} label="Pakan di mangkuk" value={telemetry ? formatNumber(telemetry.foodG) : "—"} unit="g"
-          detail="Berat dari load cell" tone="violet" delay={0} />
-        <Metric icon={<Droplet size={21} />} label="Tangki air" value={telemetry ? formatNumber(telemetry.waterLevel) : "—"} unit="%"
-          detail={tankLow ? "Tangki perlu diisi ulang" : telemetry ? formatNumber(telemetry.waterMl) + " mL di wadah" : "Level dan volume air"}
-          progress={telemetry?.waterLevel} tone={tankLow ? "amber" : "blue"} delay={0.045} />
+        <Metric icon={<Soup size={21} />} label="OLED Pakan" value={telemetry ? formatNumber(telemetry.foodG) : "—"}
+          unit={telemetry ? "g" : undefined} detail="Berat pakan di mangkuk" tone="violet" delay={0} oled />
+        <Metric icon={<Droplet size={21} />} label="OLED Air" value={telemetry ? formatNumber(telemetry.waterMl) : "—"}
+          unit={telemetry ? "mL" : undefined} detail="Volume air di wadah" tone="blue" delay={0.045} oled />
+        <Metric icon={<Droplet size={21} />} label="Tangki air" value={telemetry ? formatNumber(telemetry.waterLevel) : "—"}
+          unit={telemetry ? "%" : undefined} detail={tankLow ? "Tangki perlu diisi ulang" : "Level tangki"}
+          progress={telemetry?.waterLevel} tone={tankLow ? "amber" : "blue"} delay={0.09} />
         <Metric icon={<Waves size={21} />} label="Pompa sirkulasi" value={telemetry ? telemetry.pumpOn ? "Aktif" : "Berhenti" : "—"}
-          detail={telemetry?.pumpOn ? "Air sedang bersirkulasi" : telemetry ? "Sirkulasi dijeda" : "Menunggu status pompa"} tone="mint" delay={0.09} />
-        <Metric icon={<ShieldCheck size={21} />} label="Sterilisasi UV-C" value={telemetry ? lampFault ? "Gangguan" : lampOn ? "Aktif" : "Siaga" : "—"}
-          detail={telemetry ? telemetry.lidClosed ? "Tutup pakan tertutup" : "Tutup pakan terbuka" : "Menunggu status interlock"}
-          tone={lampFault ? "amber" : "lilac"} delay={0.135} />
+          detail={telemetry?.pumpOn ? "Air sedang bersirkulasi" : telemetry ? "Sirkulasi dijeda" : "Menunggu status pompa"} tone="mint" delay={0.135} />
       </div>
     </section>
   );

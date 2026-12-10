@@ -226,7 +226,6 @@ svg { flex: 0 0 auto; }
 .tone-violet { --tone: var(--violet); }
 .tone-blue { --tone: var(--blue); }
 .tone-mint { --tone: var(--mint); }
-.tone-lilac { --tone: #d5a7ff; }
 .tone-amber { --tone: #f9c87d; }
 .metric-top { display: flex; align-items: center; gap: 9px; color: #c4c4d8; font-size: 12px; font-weight: 680; }
 .metric-icon, .timeline-icon {
@@ -238,6 +237,13 @@ svg { flex: 0 0 auto; }
   font: 680 clamp(25px, 2.45vw, 37px)/1.04 var(--display); letter-spacing: -.055em; font-variant-numeric: tabular-nums;
 }
 .metric-value small { font: 650 16px/1 var(--display); color: var(--muted); letter-spacing: 0; }
+.oled-readout {
+  min-height: 48px; align-items: baseline; padding: 7px 8px;
+  border: 1px solid color-mix(in srgb, var(--tone) 35%, #1c2233); border-radius: 8px;
+  background: #0a101a; color: var(--tone);
+  font-family: ui-monospace, monospace; font-size: clamp(17px, 2vw, 28px); letter-spacing: -.06em;
+}
+.oled-readout small { font: 650 12px/1 ui-monospace, monospace; color: inherit; }
 .metric-detail { margin-top: 8px; color: var(--subtle); font-size: 11px; font-weight: 550; }
 .meter { height: 4px; margin-top: 8px; border-radius: 4px; background: #282d45; overflow: hidden; }
 .meter > span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #688fff, var(--tone)); }
@@ -426,6 +432,7 @@ code { font-size: .93em; color: #d7c3ff; }
   .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
   .metric { min-height: 126px; padding-block: 11px; border-radius: 14px; }
   .metric-value { font-size: clamp(25px, 6.5vw, 33px); }
+  .oled-readout { font-size: clamp(17px, 5vw, 26px); }
   .metric-detail { font-size: 10px; }
   .insights-grid, .management-grid { grid-template-columns: minmax(0, 1fr); gap: 11px; }
   .analysis-card, .camera-card, .schedule-card, .history-card, .device-card { padding: 14px; border-radius: 15px; }

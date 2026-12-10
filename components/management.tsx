@@ -124,7 +124,6 @@ export function HistoryPanel({ activities }: { activities: Activity[] }) {
   );
 }
 
-const lampLabels = { off: "Siaga", active: "Aktif", fault: "Gangguan" };
 const augerLabels = { idle: "Siaga", feeding: "Mengeluarkan pakan", reversing: "Auto-reverse", jammed: "Macet" };
 
 export function DevicePanel({ deviceId, telemetry, online, demo, onPump, onHelp }: {
@@ -138,8 +137,6 @@ export function DevicePanel({ deviceId, telemetry, online, demo, onPump, onHelp 
   const items = [
     { label: "Ulir pakan", icon: CircuitBoard, value: telemetry && augerLabels[telemetry.auger], warning: telemetry?.auger === "jammed" },
     { label: "Interlock tutup pakan", icon: ShieldCheck, value: telemetry && (telemetry.lidClosed ? "Tertutup" : "Terbuka"), warning: telemetry?.lidClosed === false },
-    { label: "UV-C pakan", icon: ShieldCheck, value: telemetry && lampLabels[telemetry.uvFood], warning: telemetry?.uvFood === "fault" },
-    { label: "UV-C air", icon: ShieldCheck, value: telemetry && lampLabels[telemetry.uvWater], warning: telemetry?.uvWater === "fault" },
     { label: "Pompa air", icon: Waves, value: telemetry && (telemetry.pumpOn ? "Aktif" : "Berhenti") },
     { label: "Sinyal Wi-Fi", icon: Wifi, value: telemetry?.rssi !== undefined ? telemetry.rssi + " dBm" : null },
   ];
