@@ -94,6 +94,7 @@ Mode demo memakai penyimpanan browser. Mode live menyimpan riwayat per feeder di
 | [`lib/`](lib/) | Tipe data, validasi payload, aturan asupan, dan akses database |
 | [`db/schema.sql`](db/schema.sql) | Tabel telemetri, jadwal, event, perintah, dan sesi makan |
 | [`scripts/`](scripts/) | Migrasi database dan bridge MQTT |
+| [`firmware/PawSenseUji/`](firmware/PawSenseUji/) | Sketch ESP32 DevKit untuk uji Wi-Fi, ultrasonik, dua OLED, dan stepper dengan jadwal WIB |
 
 ## Neon dan Vercel
 
@@ -193,6 +194,15 @@ Sinkronkan jam ESP32 melalui NTP. Waktu pengukuran memakai ISO 8601 dan jadwal h
 - Perintah `feed` memakai target `grams` dari 10 hingga 100. Perintah `pump` memakai `enabled`. Riwayat menampilkan konfirmasi perangkat pada mode live. Perintah berlaku selama dua menit dan dapat dikirim ulang sesudah 15 detik jika belum dikonfirmasi.
 - Simpan ID perintah yang sudah mulai diproses secara persisten. Abaikan perintah kedaluwarsa dan kirim ulang konfirmasi untuk duplikat. Jalankan setiap jadwal sekali per ID per tanggal setempat.
 - Firmware menangani kalibrasi takaran, proteksi motor, batas isi mangkuk, dan interlock UV-C. Dashboard menampilkan status interlock tutup pakan, dan API tetap menerima kolom UV-C dari firmware.
+
+### Uji jadwal dengan empat komponen
+
+Buka [`PawSenseUji.ino`](firmware/PawSenseUji/PawSenseUji.ino) di Arduino IDE. Pilih **ESP32 Dev Module**, instal **ArduinoJson 7** dan **U8g2**, lalu isi `WIFI_SSID`, `WIFI_PASSWORD`, dan `DEVICE_TOKEN` sebelum upload. Sketch memutar stepper 28BYJ melalui ULN2003 dengan 512 half-step per uji. Riwayat mencatat 0 g selama pengujian tanpa timbangan.
+
+1. Buka **Serial Monitor 115200** dengan **Newline**. Tunggu `Jadwal tersinkron`, lalu kirim `STATUS` untuk melihat jam ESP32 dalam WIB.
+2. Di **Jadwal pakan**, buat atau aktifkan jadwal beberapa menit setelah jam WIB yang tampil. ESP32 mengambil daftar terbaru setiap 10 detik ketika tersambung.
+3. Kirim `ARM` saat motor siap diuji. Pada menit yang dijadwalkan, Serial Monitor menampilkan `mulai uji stepper`. Setelah putaran selesai, `Konfirmasi jadwal HTTP 200` menandakan riwayat diterima dashboard.
+4. Kirim `DISARM` saat pengujian selesai. Setiap ID jadwal dijalankan maksimal sekali per tanggal WIB. Untuk mengulang uji pada hari yang sama, buat jadwal baru.
 
 ### Opsi broker MQTT
 
