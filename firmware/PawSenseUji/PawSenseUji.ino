@@ -398,11 +398,9 @@ int requestApi(const char *path, esp_http_client_method_t method,
   esp_err_t result = apiClient ? ESP_OK : openApiClient();
   if (result == ESP_OK) result = esp_http_client_set_url(apiClient, url.c_str());
   if (result == ESP_OK) result = esp_http_client_set_method(apiClient, method);
-  if (result == ESP_OK) {
-    result = esp_http_client_set_post_field(apiClient, document ? body.c_str() : nullptr, body.length());
-  }
   if (result == ESP_OK && document) {
     result = esp_http_client_set_header(apiClient, "Content-Type", "application/json");
+    if (result == ESP_OK) result = esp_http_client_set_post_field(apiClient, body.c_str(), body.length());
   }
 
   int socketError = 0;
@@ -427,8 +425,8 @@ int requestApi(const char *path, esp_http_client_method_t method,
     return -1;
   }
 
-  // The client borrows the request body only for the duration of perform().
-  esp_http_client_set_post_field(apiClient, nullptr, 0);
+  // Clear the borrowed JSON body and its Content-Type before reusing the client.
+  if (document) esp_http_client_set_post_field(apiClient, nullptr, 0);
   apiRetryDelay = 0;
   if (apiReply.overflow) {
     Serial.printf("Respons HTTPS %s melebihi buffer.\n", path);
