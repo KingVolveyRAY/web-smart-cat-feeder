@@ -204,6 +204,13 @@ Buka [`PawSenseUji.ino`](firmware/PawSenseUji/PawSenseUji.ino) di Arduino IDE. P
 3. Kirim `ARM` saat motor siap diuji. Pada menit yang dijadwalkan, Serial Monitor menampilkan `mulai uji stepper`. Setelah putaran selesai, `Konfirmasi jadwal HTTP 200` menandakan riwayat diterima dashboard.
 4. Kirim `DISARM` saat pengujian selesai. Setiap ID jadwal dijalankan maksimal sekali per tanggal WIB. Untuk mengulang uji pada hari yang sama, buat jadwal baru.
 
+### Cek telemetri pada ESP32
+
+Sketch memprioritaskan telemetri saat terhubung dan mencoba ulang HTTPS otomatis setelah koneksi gagal. `Telemetri HTTP 200` di Serial Monitor berarti API menerima pengiriman. Dashboard menampilkan **Offline** jika telemetri terakhir lebih dari 30 detik.
+
+- `ESP_ERR_HTTP_CONNECT` dan `HTTP -1` berarti ESP32 belum menerima respons HTTP. Kirim `STATUS` untuk melihat Wi-Fi, kekuatan sinyal, dan waktu pengiriman telemetri terakhir yang berhasil.
+- Jika `jarak=nan`, periksa pembacaan ECHO ultrasonik. Jika jarak terbaca tetapi `tangki=nan`, gunakan `TANK EMPTY` dan `TANK FULL` untuk menyimpan jarak air saat tangki kosong dan penuh.
+
 ### Opsi broker MQTT
 
 Jalankan `npm run mqtt:bridge` di host yang selalu aktif dengan `DASHBOARD_URL`, `DEVICE_ID`, `DEVICE_TOKEN`, dan `MQTT_URL` (`mqtts://` atau `wss://`). Isi `MQTT_USERNAME` serta `MQTT_PASSWORD` jika broker membutuhkannya. Gunakan ACL broker untuk membatasi feeder ke topik masuk dan keluar miliknya. Konfigurasi contoh ada di [.env.example](.env.example).

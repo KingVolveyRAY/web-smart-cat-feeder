@@ -31,6 +31,9 @@ constexpr uint32_t STEP_DELAY_MS = 3;
 constexpr uint32_t SAMPLE_INTERVAL_MS = 500;
 constexpr uint32_t SAMPLE_MAX_AGE_MS = 2000;
 constexpr uint32_t WIFI_RETRY_MS = 15000;
+constexpr uint32_t TELEMETRY_INTERVAL_MS = 6000;
+constexpr uint32_t API_RETRY_MIN_MS = 1500;
+constexpr uint32_t API_RETRY_MAX_MS = 6000;
 constexpr uint32_t SCHEDULE_SYNC_MS = 10000;
 constexpr uint8_t MAX_SCHEDULES = 24;
 constexpr time_t WIB_OFFSET_SECONDS = 7 * 3600;
@@ -75,10 +78,11 @@ struct ScheduleLog {
 } scheduleLog;
 
 struct HttpReply {
-  String *body;
+  String *body = nullptr;
   bool overflow = false;
-};
+} apiReply;
 
+esp_http_client_handle_t apiClient = nullptr;
 bool prefsReady = false;
 bool ackPending = false;
 bool apiReady = false;
@@ -89,9 +93,10 @@ bool motorRunning = false;
 bool localMotorRequested = false;
 uint8_t stepIndex = 0;
 float distanceCm = NAN;
-uint32_t lastSample = 0;
+uint32_t lastSample = 0, lastValidSample = 0;
 uint32_t lastWifiAttempt = 0, lastScheduleSync = 0, lastScheduleReport = 0;
-uint32_t lastTelemetry = 0, lastCommandPoll = 0, lastAck = 0;
+uint32_t lastTelemetry = 0, lastTelemetryOk = 0, lastCommandPoll = 0, lastAck = 0;
+uint32_t lastApiFailure = 0, apiRetryDelay = 0;
 String serialLine;
 
 bool clockReady() {
@@ -112,7 +117,7 @@ void formatUtc(time_t now, char timestamp[25]) {
 }
 
 bool freshDistance() {
-  return isfinite(distanceCm) && millis() - lastSample <= SAMPLE_MAX_AGE_MS;
+  return isfinite(distanceCm) && millis() - lastValidSample <= SAMPLE_MAX_AGE_MS;
 }
 
 float tankPercent() {
@@ -152,8 +157,13 @@ void readTank() {
   delayMicroseconds(10);
   digitalWrite(TANK_TRIG, LOW);
   const unsigned long pulse = pulseIn(TANK_ECHO, HIGH, 25000);
-  distanceCm = pulse >= 117 ? pulse * 0.01715f : NAN;
   lastSample = millis();
+  if (pulse >= 117) {
+    distanceCm = pulse * 0.01715f;
+    lastValidSample = lastSample;
+  } else if (!freshDistance()) {
+    distanceCm = NAN;
+  }
 }
 
 void saveTankPoint(bool empty) {
@@ -186,10 +196,18 @@ void readSerial() {
     serialLine.trim();
     serialLine.toUpperCase();
     if (serialLine == "STATUS") {
+      const bool connected = WiFi.isConnected();
       Serial.printf("WiFi=%s NTP=%s API=%s jarak=%.1f cm tangki=%.1f%% motor=%s\n",
-                    WiFi.isConnected() ? "tersambung" : "offline", clockReady() ? "siap" : "menunggu",
-                    apiReady ? "siap" : "menunggu", distanceCm, tankPercent(),
+                    connected ? "tersambung" : "offline", clockReady() ? "siap" : "menunggu",
+                    apiReady ? "siap" : "menunggu", freshDistance() ? distanceCm : NAN, tankPercent(),
                     motorRunning ? "berputar" : armed ? "siap" : "disarm");
+      if (connected) Serial.printf("RSSI %ld dBm\n", static_cast<long>(WiFi.RSSI()));
+      if (lastTelemetryOk) {
+        Serial.printf("Telemetri HTTP 200 terakhir %lu detik lalu.\n",
+                      static_cast<unsigned long>((millis() - lastTelemetryOk) / 1000));
+      } else {
+        Serial.println("Belum ada Telemetri HTTP 200 sejak ESP32 dinyalakan.");
+      }
       if (clockReady()) {
         const tm local = wibTime(time(nullptr));
         Serial.printf("Jam %02d:%02d:%02d WIB | jadwal %u aktif | sinkron %s\n",
@@ -253,21 +271,20 @@ esp_err_t readHttp(esp_http_client_event_t *event) {
   return ESP_OK;
 }
 
-int requestApi(const char *path, esp_http_client_method_t method,
-               const JsonDocument *document = nullptr, String *response = nullptr) {
-  const String url = String(BASE_URL) + path;
-  const String bearer = String("Bearer ") + DEVICE_TOKEN;
-  String body;
-  if (document) serializeJson(*document, body);
+void closeApiClient() {
+  if (!apiClient) return;
+  esp_http_client_cleanup(apiClient);
+  apiClient = nullptr;
+}
 
-  HttpReply reply{response};
+esp_err_t openApiClient() {
   esp_http_client_config_t config{};
-  config.url = url.c_str();
-  config.method = method;
+  config.url = BASE_URL;
   config.timeout_ms = 4000;
   config.disable_auto_redirect = true;
+  config.keep_alive_enable = true;
   config.event_handler = readHttp;
-  config.user_data = &reply;
+  config.user_data = &apiReply;
   if (ROOT_CA[0]) {
     config.cert_pem = ROOT_CA;
   } else {
@@ -275,21 +292,63 @@ int requestApi(const char *path, esp_http_client_method_t method,
     config.crt_bundle_attach = esp_crt_bundle_attach;
 #else
     Serial.println("HTTPS perlu bundle sertifikat ESP32 atau ROOT_CA.");
-    return -1;
+    return ESP_ERR_NOT_SUPPORTED;
 #endif
   }
 
-  esp_http_client_handle_t client = esp_http_client_init(&config);
-  if (!client) return -1;
-  esp_http_client_set_header(client, "Authorization", bearer.c_str());
-  if (method == HTTP_METHOD_POST) {
-    esp_http_client_set_header(client, "Content-Type", "application/json");
-    esp_http_client_set_post_field(client, body.c_str(), body.length());
+  apiClient = esp_http_client_init(&config);
+  if (!apiClient) return ESP_ERR_NO_MEM;
+  const String bearer = String("Bearer ") + DEVICE_TOKEN;
+  return esp_http_client_set_header(apiClient, "Authorization", bearer.c_str());
+}
+
+int requestApi(const char *path, esp_http_client_method_t method,
+               const JsonDocument *document = nullptr, String *response = nullptr) {
+  const String url = String(BASE_URL) + path;
+  String body;
+  if (document) serializeJson(*document, body);
+
+  esp_err_t result = apiClient ? ESP_OK : openApiClient();
+  if (result == ESP_OK) result = esp_http_client_set_url(apiClient, url.c_str());
+  if (result == ESP_OK) result = esp_http_client_set_method(apiClient, method);
+  if (result == ESP_OK) {
+    result = esp_http_client_set_post_field(apiClient, document ? body.c_str() : nullptr, body.length());
   }
-  const esp_err_t result = esp_http_client_perform(client);
-  const int status = result == ESP_OK && !reply.overflow ? esp_http_client_get_status_code(client) : -1;
-  if (result != ESP_OK) Serial.printf("HTTPS %s: %s\n", path, esp_err_to_name(result));
-  esp_http_client_cleanup(client);
+  if (result == ESP_OK && document) {
+    result = esp_http_client_set_header(apiClient, "Content-Type", "application/json");
+  }
+
+  int socketError = 0;
+  esp_err_t tlsError = ESP_OK;
+  if (result == ESP_OK) {
+    apiReply = {response};
+    result = esp_http_client_perform(apiClient);
+    apiReply.body = nullptr;
+    if (result != ESP_OK) {
+      socketError = esp_http_client_get_errno(apiClient);
+      tlsError = esp_http_client_get_and_clear_last_tls_error(apiClient, nullptr, nullptr);
+    }
+  }
+  if (result != ESP_OK) {
+    closeApiClient();
+    apiReady = false;
+    lastApiFailure = millis();
+    apiRetryDelay = apiRetryDelay == 0 ? API_RETRY_MIN_MS : min(API_RETRY_MAX_MS, apiRetryDelay * 2);
+    Serial.printf("HTTPS %s: %s | socket=%d TLS=%s | RSSI %ld dBm | coba lagi %lu ms\n",
+                  path, esp_err_to_name(result), socketError, esp_err_to_name(tlsError),
+                  static_cast<long>(WiFi.RSSI()), static_cast<unsigned long>(apiRetryDelay));
+    return -1;
+  }
+
+  // The client borrows the request body only for the duration of perform().
+  esp_http_client_set_post_field(apiClient, nullptr, 0);
+  apiRetryDelay = 0;
+  if (apiReply.overflow) {
+    Serial.printf("Respons HTTPS %s melebihi buffer.\n", path);
+    return -1;
+  }
+  const int status = esp_http_client_get_status_code(apiClient);
+  if (status == 200) apiReady = true;
   return status;
 }
 
@@ -309,6 +368,7 @@ void sendTelemetry(float percent) {
   const int32_t rssi = WiFi.RSSI();
   if (rssi >= -120 && rssi <= 0) doc["rssi"] = rssi;
   const int status = requestApi("/api/device/telemetry", HTTP_METHOD_POST, &doc);
+  if (status == 200) lastTelemetryOk = millis();
   Serial.printf("Telemetri HTTP %d | tangki %.1f%%\n", status, percent);
 }
 
@@ -401,12 +461,11 @@ void syncSchedules() {
   String response;
   const bool wasReady = scheduleReady;
   const int status = requestApi("/api/device/schedules", HTTP_METHOD_GET, nullptr, &response);
-  if (!apiReady || status != 200) Serial.printf("Tes koneksi PawSense: HTTP %d\n", status);
+  if (!wasReady || status != 200) Serial.printf("Tes koneksi PawSense: HTTP %d\n", status);
   if (status != 200) {
     scheduleReady = false;
     return;
   }
-  apiReady = true;
   SchedulePlan incoming{};
   scheduleReady = readSchedulePlan(response, incoming);
   if (!scheduleReady) {
@@ -483,10 +542,9 @@ void runScheduledTest() {
   }
 }
 
-void reportScheduledEvent() {
+bool reportScheduledEvent() {
   ScheduledRun *run = pendingScheduledEvent();
-  if (!run || millis() - lastScheduleReport < 2500) return;
-  lastScheduleReport = millis();
+  if (!run || millis() - lastScheduleReport < 2500) return false;
   char timestamp[25];
   formatUtc(run->at, timestamp);
   JsonDocument doc;
@@ -495,11 +553,13 @@ void reportScheduledEvent() {
   doc["observedAt"] = timestamp;
   doc["dispensedG"] = 0;
   const int status = requestApi("/api/device/events", HTTP_METHOD_POST, &doc);
+  lastScheduleReport = millis();
   Serial.printf("Konfirmasi jadwal HTTP %d\n", status);
   if (status == 200) {
     run->result = ScheduledResult::Reported;
     saveScheduleLog();
   }
+  return true;
 }
 
 void connectWifiFromScan() {
@@ -531,8 +591,12 @@ void connectWifiFromScan() {
 
 void serviceNetwork() {
   if (!WiFi.isConnected()) {
+    closeApiClient();
     apiReady = false;
     scheduleReady = false;
+    apiRetryDelay = 0;
+    lastScheduleSync = 0;
+    lastTelemetry = 0;
     if (WIFI_SSID[0] && millis() - lastWifiAttempt >= WIFI_RETRY_MS) {
       WiFi.disconnect(false, false);
       connectWifiFromScan();
@@ -545,26 +609,37 @@ void serviceNetwork() {
     Serial.println("Menunggu sinkronisasi NTP.");
   }
   if (!clockReady() || strlen(DEVICE_TOKEN) < 24) return;
-  if (!lastScheduleSync || millis() - lastScheduleSync >= SCHEDULE_SYNC_MS) {
-    lastScheduleSync = millis();
+
+  const bool scheduleDue = !lastScheduleSync || millis() - lastScheduleSync >= SCHEDULE_SYNC_MS;
+  if (!scheduleDue) runScheduledTest();
+  const uint32_t now = millis();
+  if (now - lastApiFailure < apiRetryDelay) return;
+
+  // Send a fresh reading first, including on the first retry after a transport error.
+  if (!lastTelemetry || now - lastTelemetry >= TELEMETRY_INTERVAL_MS || apiRetryDelay) {
+    const float percent = tankPercent();
+    if (isfinite(percent)) {
+      sendTelemetry(percent);
+      lastTelemetry = millis();
+      return;
+    }
+  }
+  if (scheduleDue) {
     syncSchedules();
+    lastScheduleSync = millis();
+    return;
   }
   if (!apiReady) return;
 
-  reportScheduledEvent();
-  runScheduledTest();
-  if (ackPending && millis() - lastAck >= 1500) {
-    lastAck = millis();
+  if (ackPending && now - lastAck >= 1500) {
     sendAck();
+    lastAck = millis();
+    return;
   }
-  const float percent = tankPercent();
-  if (isfinite(percent) && (!lastTelemetry || millis() - lastTelemetry >= 6000)) {
-    lastTelemetry = millis();
-    sendTelemetry(percent);
-  }
-  if (!ackPending && millis() - lastCommandPoll >= 3000) {
-    lastCommandPoll = millis();
+  if (reportScheduledEvent()) return;
+  if (!ackPending && now - lastCommandPoll >= 3000) {
     pollCommand();
+    lastCommandPoll = millis();
   }
 }
 
@@ -608,7 +683,8 @@ void setup() {
   waterDisplay.setFont(u8g2_font_6x12_tf);
   drawDisplays();
 
-  Serial.printf("PawSense uji 4 komponen + jadwal WIB | chip %s | ketik STATUS.\n", ESP.getChipModel());
+  Serial.printf("PawSense uji 4 komponen | jadwal WIB | telemetri HTTPS | chip %s | ketik STATUS.\n",
+                ESP.getChipModel());
   if (strlen(DEVICE_TOKEN) < 24) Serial.println("Isi DEVICE_TOKEN untuk tes API PawSense.");
   if (!WIFI_SSID[0]) {
     Serial.println("Isi WIFI_SSID dan WIFI_PASSWORD untuk jaringan 2,4 GHz.");
