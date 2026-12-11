@@ -94,7 +94,7 @@ Mode demo memakai penyimpanan browser. Mode live menyimpan riwayat per feeder di
 | [`lib/`](lib/) | Tipe data, validasi payload, aturan asupan, dan akses database |
 | [`db/schema.sql`](db/schema.sql) | Tabel telemetri, jadwal, event, perintah, dan sesi makan |
 | [`scripts/`](scripts/) | Migrasi database dan bridge MQTT |
-| [`firmware/PawSenseUji/`](firmware/PawSenseUji/) | Sketch ESP32 DevKit untuk uji Wi-Fi, ultrasonik, dua OLED, dan stepper dengan jadwal WIB |
+| [`firmware/PawSenseUji/`](firmware/PawSenseUji/) | Sketch ESP32 DevKit untuk uji HX711 pakan, ultrasonik, dua OLED, dan stepper dengan jadwal WIB |
 
 ## Neon dan Vercel
 
@@ -195,9 +195,30 @@ Sinkronkan jam ESP32 melalui NTP. Waktu pengukuran memakai ISO 8601 dan jadwal h
 - Simpan ID perintah yang sudah mulai diproses secara persisten. Abaikan perintah kedaluwarsa dan kirim ulang konfirmasi untuk duplikat. Jalankan setiap jadwal sekali per ID per tanggal setempat.
 - Firmware menangani kalibrasi takaran, proteksi motor, batas isi mangkuk, dan interlock UV-C. Dashboard menampilkan status interlock tutup pakan, dan API tetap menerima kolom UV-C dari firmware.
 
-### Uji jadwal dengan empat komponen
+### Sketch uji ESP32 DevKit
 
-Buka [`PawSenseUji.ino`](firmware/PawSenseUji/PawSenseUji.ino) di Arduino IDE. Pilih **ESP32 Dev Module**, instal **ArduinoJson 7** dan **U8g2**, lalu isi `WIFI_SSID`, `WIFI_PASSWORD`, dan `DEVICE_TOKEN` sebelum upload. Sketch memutar stepper 28BYJ melalui ULN2003 dengan 512 half-step per uji. Riwayat mencatat 0 g selama pengujian tanpa timbangan.
+Buka [`PawSenseUji.ino`](firmware/PawSenseUji/PawSenseUji.ino) di Arduino IDE. Pilih **ESP32 Dev Module**, instal **ArduinoJson 7**, **U8g2**, dan **HX711 by Rob Tillaart** (diuji dengan versi `0.7.0`). Isi `WIFI_SSID`, `WIFI_PASSWORD`, dan `DEVICE_TOKEN` sebelum upload.
+
+#### Load cell pakan
+
+| HX711 | ESP32 DevKit |
+| --- | --- |
+| VCC | 3V3 |
+| GND | GND |
+| DT atau DOUT | GPIO18 (D18) |
+| SCK atau CLK | GPIO19 (D19) |
+
+Untuk load cell 4 kabel, sambungkan kabel eksitasi dan sinyal ke terminal `E+`, `E-`, `A+`, dan `A-` sesuai pinout load cell. Untuk load cell batang, kencangkan ujung tetap pada alas dan pasang dudukan mangkuk pada ujung pengukur.
+
+1. Buka **Serial Monitor 115200** dengan **Newline**. Letakkan mangkuk kosong, tunggu pembacaan stabil, lalu kirim `TARE FOOD`.
+2. Taruh beban yang sudah diketahui beratnya. Tunggu sekitar dua detik, lalu kirim `CAL FOOD 100` jika berat acuannya 100 g. ESP32 menyimpan kalibrasi di memori internal.
+3. Ganti beban dan kirim `STATUS` untuk melihat berat bersih di Serial Monitor. Nilai juga tampil di OLED pakan. Dengan Wi-Fi, API, dan kalibrasi tangki yang siap, `Telemetri HTTP 200` disusul pembaruan **OLED Pakan** di dashboard.
+
+Sketch mengirim `foodG` bernilai 0 ketika pembacaan HX711 belum tersedia. OLED fisik dan `STATUS` menunjukkan kesiapan sensor.
+
+#### Jadwal motor
+
+Sketch memutar stepper 28BYJ melalui ULN2003 dengan 512 half-step per uji. Riwayat uji motor mencatat 0 g per putaran.
 
 1. Buka **Serial Monitor 115200** dengan **Newline**. Tunggu `Jadwal tersinkron`, lalu kirim `STATUS` untuk melihat jam ESP32 dalam WIB.
 2. Di **Jadwal pakan**, buat atau aktifkan jadwal beberapa menit setelah jam WIB yang tampil. ESP32 mengambil daftar terbaru setiap 10 detik ketika tersambung.

@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <HX711.h>
 #include <Preferences.h>
 #include <U8g2lib.h>
 #include <WiFi.h>
@@ -7,6 +8,7 @@
 #include <esp_random.h>
 #include <math.h>
 #include <sdkconfig.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -22,6 +24,7 @@ constexpr char BASE_URL[] = "https://web-smart-cat-feeder.vercel.app";
 constexpr char ROOT_CA[] = "";
 
 constexpr uint8_t TANK_TRIG = 5, TANK_ECHO = 34;
+constexpr uint8_t FOOD_DT = 18, FOOD_SCK = 19;
 constexpr uint8_t FOOD_SDA = 21, FOOD_SCL = 17;
 constexpr uint8_t WATER_SDA = 16, WATER_SCL = 4;
 constexpr uint8_t MOTOR_PINS[] = {13, 12, 14, 27};
@@ -30,6 +33,7 @@ constexpr uint16_t TEST_STEPS = 512;
 constexpr uint32_t STEP_DELAY_MS = 3;
 constexpr uint32_t SAMPLE_INTERVAL_MS = 500;
 constexpr uint32_t SAMPLE_MAX_AGE_MS = 2000;
+constexpr float MAX_FOOD_G = 5000.0f;
 constexpr uint32_t WIFI_RETRY_MS = 15000;
 constexpr uint32_t TELEMETRY_INTERVAL_MS = 6000;
 constexpr uint32_t API_RETRY_MIN_MS = 1500;
@@ -40,12 +44,18 @@ constexpr time_t WIB_OFFSET_SECONDS = 7 * 3600;
 
 U8G2_SSD1306_128X64_NONAME_F_SW_I2C foodDisplay(U8G2_R0, FOOD_SCL, FOOD_SDA, U8X8_PIN_NONE);
 U8G2_SSD1306_128X64_NONAME_F_SW_I2C waterDisplay(U8G2_R0, WATER_SCL, WATER_SDA, U8X8_PIN_NONE);
+HX711 foodSensor;
 Preferences prefs;
 
 struct TankCalibration {
   float emptyCm = 0;
   float fullCm = 0;
 } tank;
+
+struct FoodCalibration {
+  float zero = NAN;
+  float countsPerGram = 0;
+} foodCal;
 
 enum class Result : uint8_t { Empty, Pending, Completed, Failed };
 struct CommandReceipt {
@@ -93,7 +103,9 @@ bool motorRunning = false;
 bool localMotorRequested = false;
 uint8_t stepIndex = 0;
 float distanceCm = NAN;
+float rawFood = NAN;
 uint32_t lastSample = 0, lastValidSample = 0;
+uint32_t lastFoodSample = 0;
 uint32_t lastWifiAttempt = 0, lastScheduleSync = 0, lastScheduleReport = 0;
 uint32_t lastTelemetry = 0, lastTelemetryOk = 0, lastCommandPoll = 0, lastAck = 0;
 uint32_t lastApiFailure = 0, apiRetryDelay = 0;
@@ -126,14 +138,48 @@ float tankPercent() {
   return constrain(100.0f * (tank.emptyCm - distanceCm) / span, 0.0f, 100.0f);
 }
 
+bool freshFoodSample() {
+  return isfinite(rawFood) && millis() - lastFoodSample <= SAMPLE_MAX_AGE_MS;
+}
+
+bool foodCalibrated() {
+  return isfinite(foodCal.zero) && isfinite(foodCal.countsPerGram) && fabsf(foodCal.countsPerGram) >= 1.0f;
+}
+
+float foodGrams() {
+  if (!freshFoodSample() || !foodCalibrated()) return NAN;
+  const float grams = (rawFood - foodCal.zero) / foodCal.countsPerGram;
+  if (grams < -5.0f || grams > MAX_FOOD_G) return NAN;
+  return fmaxf(0.0f, grams);
+}
+
+void readFood() {
+  if (!foodSensor.is_ready()) return;
+  const float sample = foodSensor.read(5);
+  // Both ends of the signed 24-bit range indicate saturation.
+  if (foodSensor.getLastError() != HX711_OK || !isfinite(sample) ||
+      sample <= -8388608.0f || sample >= 8388607.0f) return;
+  rawFood = freshFoodSample() ? rawFood + (sample - rawFood) * 0.28f : sample;
+  lastFoodSample = millis();
+}
+
 void drawDisplays() {
+  char line[24];
   foodDisplay.clearBuffer();
-  foodDisplay.drawStr(0, 12, "PAKAN - UJI MOTOR");
-  foodDisplay.drawStr(0, 33, motorRunning ? "MOTOR BERPUTAR" : armed ? "MOTOR SIAP" : "MOTOR DISARM");
-  foodDisplay.drawStr(0, 55, apiReady ? "API PawSense siap" : WiFi.isConnected() ? "WiFi tersambung" : "WiFi offline");
+  foodDisplay.drawStr(0, 12, "PAKAN - LOAD CELL");
+  const float grams = foodGrams();
+  if (isfinite(grams)) {
+    snprintf(line, sizeof(line), "Berat %.1f g", grams);
+    foodDisplay.drawStr(0, 28, line);
+  } else if (!freshFoodSample()) {
+    foodDisplay.drawStr(0, 28, "HX711 menunggu");
+  } else {
+    foodDisplay.drawStr(0, 28, foodCalibrated() ? "Periksa beban" : "TARE/CAL FOOD");
+  }
+  foodDisplay.drawStr(0, 43, motorRunning ? "MOTOR BERPUTAR" : armed ? "MOTOR SIAP" : "MOTOR DISARM");
+  foodDisplay.drawStr(0, 59, apiReady ? "API PawSense siap" : WiFi.isConnected() ? "WiFi tersambung" : "WiFi offline");
   foodDisplay.sendBuffer();
 
-  char line[24];
   waterDisplay.clearBuffer();
   waterDisplay.drawStr(0, 12, "AIR - ULTRASONIK");
   if (freshDistance()) {
@@ -185,6 +231,35 @@ void saveTankPoint(bool empty) {
   drawDisplays();
 }
 
+void saveFoodPoint(float referenceGrams) {
+  if (!freshFoodSample()) {
+    Serial.println("Tunggu pembacaan HX711 yang valid.");
+    return;
+  }
+
+  FoodCalibration next = foodCal;
+  const bool tare = referenceGrams == 0;
+  if (tare) {
+    next.zero = rawFood;
+  } else {
+    if (!isfinite(next.zero)) {
+      Serial.println("Kosongkan mangkuk, lalu kirim TARE FOOD sebelum CAL FOOD.");
+      return;
+    }
+    next.countsPerGram = (rawFood - next.zero) / referenceGrams;
+    if (!isfinite(next.countsPerGram) || fabsf(next.countsPerGram) < 1.0f) {
+      Serial.println("Beban acuan belum terbaca. Tunggu berat stabil, lalu ulangi CAL FOOD.");
+      return;
+    }
+  }
+
+  foodCal = next;
+  const bool saved = prefsReady && prefs.putBytes("food-cal", &foodCal, sizeof(foodCal)) == sizeof(foodCal);
+  Serial.printf("%s (%s).\n", tare ? "Titik nol pakan ditetapkan" : "Kalibrasi pakan selesai",
+                saved ? "tersimpan" : "berlaku hingga restart");
+  drawDisplays();
+}
+
 void readSerial() {
   while (Serial.available()) {
     const char c = Serial.read();
@@ -201,6 +276,7 @@ void readSerial() {
                     connected ? "tersambung" : "offline", clockReady() ? "siap" : "menunggu",
                     apiReady ? "siap" : "menunggu", freshDistance() ? distanceCm : NAN, tankPercent(),
                     motorRunning ? "berputar" : armed ? "siap" : "disarm");
+      Serial.printf("HX711=%s pakan=%.1f g\n", freshFoodSample() ? "terbaca" : "menunggu", foodGrams());
       if (connected) Serial.printf("RSSI %ld dBm\n", static_cast<long>(WiFi.RSSI()));
       if (lastTelemetryOk) {
         Serial.printf("Telemetri HTTP 200 terakhir %lu detik lalu.\n",
@@ -226,6 +302,17 @@ void readSerial() {
     } else if (serialLine == "TEST MOTOR") {
       localMotorRequested = armed;
       if (!armed) Serial.println("Ketik ARM untuk mengizinkan uji motor.");
+    } else if (serialLine == "TARE FOOD") {
+      saveFoodPoint(0);
+    } else if (serialLine.startsWith("CAL FOOD ")) {
+      const char *value = serialLine.c_str() + sizeof("CAL FOOD ") - 1;
+      char *end = nullptr;
+      const float grams = strtof(value, &end);
+      if (end == value || *end || !isfinite(grams) || grams < 1.0f || grams > MAX_FOOD_G) {
+        Serial.println("Gunakan CAL FOOD <gram> dengan berat acuan 1 sampai 5000 g, misalnya CAL FOOD 100.");
+      } else {
+        saveFoodPoint(grams);
+      }
     } else if (serialLine == "TANK EMPTY" || serialLine == "TANK FULL") {
       saveTankPoint(serialLine == "TANK EMPTY");
     } else if (serialLine == "RESET TANK") {
@@ -234,7 +321,7 @@ void readSerial() {
       Serial.println(saved ? "Kalibrasi tangki dihapus." : "Kalibrasi tangki dihapus hingga restart.");
       drawDisplays();
     } else if (serialLine.length()) {
-      Serial.println("STATUS | TANK EMPTY | TANK FULL | RESET TANK | ARM | TEST MOTOR | DISARM");
+      Serial.println("STATUS | TARE FOOD | CAL FOOD <gram> | TANK EMPTY | TANK FULL | RESET TANK | ARM | TEST MOTOR | DISARM");
     }
     serialLine = "";
   }
@@ -357,7 +444,8 @@ void sendTelemetry(float percent) {
   formatUtc(time(nullptr), timestamp);
   JsonDocument doc;
   doc["observedAt"] = timestamp;
-  doc["foodG"] = 0;     // Placeholder untuk kolom wajib API selama uji tanpa load cell.
+  const float grams = foodGrams();
+  doc["foodG"] = isfinite(grams) ? grams : 0.0f;
   doc["waterMl"] = 0;
   doc["waterLevel"] = percent;
   doc["pumpOn"] = false;
@@ -369,7 +457,7 @@ void sendTelemetry(float percent) {
   if (rssi >= -120 && rssi <= 0) doc["rssi"] = rssi;
   const int status = requestApi("/api/device/telemetry", HTTP_METHOD_POST, &doc);
   if (status == 200) lastTelemetryOk = millis();
-  Serial.printf("Telemetri HTTP %d | tangki %.1f%%\n", status, percent);
+  Serial.printf("Telemetri HTTP %d | pakan %.1f g | tangki %.1f%%\n", status, grams, percent);
 }
 
 bool saveReceipt() {
@@ -652,10 +740,12 @@ void setup() {
   pinMode(TANK_TRIG, OUTPUT);
   digitalWrite(TANK_TRIG, LOW);
   pinMode(TANK_ECHO, INPUT);
+  foodSensor.begin(FOOD_DT, FOOD_SCK, true, false);
 
   prefsReady = prefs.begin("pawsense-uji", false);
   if (prefsReady) {
     if (prefs.getBytesLength("tank") == sizeof(tank)) prefs.getBytes("tank", &tank, sizeof(tank));
+    if (prefs.getBytesLength("food-cal") == sizeof(foodCal)) prefs.getBytes("food-cal", &foodCal, sizeof(foodCal));
     if (prefs.getBytesLength("schedule-log") == sizeof(scheduleLog)) {
       prefs.getBytes("schedule-log", &scheduleLog, sizeof(scheduleLog));
       if (scheduleLog.count > MAX_SCHEDULES) scheduleLog = {};
@@ -683,7 +773,7 @@ void setup() {
   waterDisplay.setFont(u8g2_font_6x12_tf);
   drawDisplays();
 
-  Serial.printf("PawSense uji 4 komponen | jadwal WIB | telemetri HTTPS | chip %s | ketik STATUS.\n",
+  Serial.printf("PawSense uji | load cell pakan | jadwal WIB | chip %s | ketik STATUS.\n",
                 ESP.getChipModel());
   if (strlen(DEVICE_TOKEN) < 24) Serial.println("Isi DEVICE_TOKEN untuk tes API PawSense.");
   if (!WIFI_SSID[0]) {
@@ -707,6 +797,7 @@ void setup() {
 }
 
 void loop() {
+  readFood();
   if (millis() - lastSample >= SAMPLE_INTERVAL_MS) {
     readTank();
     drawDisplays();
