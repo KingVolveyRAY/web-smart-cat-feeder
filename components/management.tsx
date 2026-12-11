@@ -62,6 +62,7 @@ export function activityDescription(item: Activity) {
       name: item.enabled ? "Nyalakan pompa" : "Hentikan pompa", icon: Waves, tone: "blue",
       detail: "Perintah manual",
     };
+    case "pump_auto": return { name: "Aktifkan isi otomatis", icon: Waves, tone: "blue", detail: "Pompa air" };
     case "scheduled_feed": return {
       name: "Pakan terjadwal", icon: CalendarClock, tone: "violet", detail: formatNumber(item.dispensedG ?? 0) + " g keluar",
     };
@@ -87,7 +88,7 @@ export function activityDescription(item: Activity) {
 const activityFilters = [
   { name: "Semua", test: () => true },
   { name: "Pakan", test: (item: Activity) => ["feed", "scheduled_feed"].includes(item.kind) || Boolean(item.foodG) },
-  { name: "Air", test: (item: Activity) => item.kind === "pump" || (item.waterMl ?? 0) > 0 },
+  { name: "Air", test: (item: Activity) => item.kind === "pump" || item.kind === "pump_auto" || (item.waterMl ?? 0) > 0 },
   { name: "Kamera", test: (item: Activity) => ["feeding_verified", "cat_detected"].includes(item.kind) },
 ];
 

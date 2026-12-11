@@ -19,12 +19,12 @@ function readDemo(initial: DashboardData): DashboardData {
   try {
     const saved = JSON.parse(localStorage.getItem(demoKey) ?? "null") as DashboardData | null;
     if (!saved || !saved.telemetry || !Array.isArray(saved.schedules) || !Array.isArray(saved.activities)) return initial;
-    const manual = saved.activities.filter(({ kind }) => kind === "feed" || kind === "pump");
+    const commands = saved.activities.filter(({ kind }) => kind === "feed" || kind === "pump" || kind === "pump_auto");
     return {
       ...initial,
       schedules: saved.schedules,
       telemetry: { ...saved.telemetry, observedAt: initial.telemetry!.observedAt },
-      activities: [...manual, ...initial.activities].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 40),
+      activities: [...commands, ...initial.activities].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 40),
     };
   } catch {
     return initial;
@@ -170,7 +170,8 @@ export function Dashboard({ initial, renderedAt }: { initial: DashboardData; ren
     saveDemo({
       ...data,
       telemetry: command.kind === "feed" ? { ...telemetry, foodG: telemetry.foodG + command.grams, observedAt: at } :
-        { ...telemetry, pumpOn: command.enabled, uvWater: command.enabled ? "active" : "off", observedAt: at },
+        { ...telemetry, pumpOn: command.kind === "pump_auto", observedAt: at,
+          pumpControl: { mode: command.kind === "pump_auto" ? "auto" : "off", autoAvailable: true } },
       activities: [activity, ...data.activities].slice(0, 40),
     });
   }
@@ -242,9 +243,9 @@ export function Dashboard({ initial, renderedAt }: { initial: DashboardData; ren
       </div>}
       {modal?.kind === "feed" && <FeedDialog demo={demo} online={online} onClose={close} error={error} busy={busy}
         onSubmit={(grams) => void run(() => sendCommand({ kind: "feed", grams }), demo ? "Simulasi pakan selesai." : "Perintah pakan masuk antrean.")} />}
-      {modal?.kind === "pump" && <PumpDialog demo={demo} online={online} pumpOn={data.telemetry?.pumpOn ?? false}
+      {modal?.kind === "pump" && <PumpDialog demo={demo} online={online} telemetry={data.telemetry}
         onClose={close} error={error} busy={busy}
-        onSubmit={(enabled) => void run(() => sendCommand({ kind: "pump", enabled }), demo ? "Status pompa simulasi diperbarui." : "Perintah pompa masuk antrean.")} />}
+        onSubmit={(command) => void run(() => sendCommand(command), demo ? "Status pompa simulasi diperbarui." : "Perintah pompa masuk antrean.")} />}
       {modal?.kind === "schedule" && <ScheduleDialog item={modal.item} onClose={close} error={error} busy={busy}
         onSubmit={(schedule) => void run(() => updateSchedule(schedule, modal.item?.id), "Jadwal disimpan.")} />}
       {modal?.kind === "delete" && <DeleteDialog item={modal.item} onClose={close} error={error} busy={busy}

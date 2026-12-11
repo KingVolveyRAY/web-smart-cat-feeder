@@ -34,6 +34,7 @@ export function demoDashboard(now: Date): DashboardData {
       waterMl: 245,
       waterLevel: 68,
       pumpOn: true,
+      pumpControl: { mode: "auto", autoAvailable: true },
       uvFood: "off",
       uvWater: "active",
       lidClosed: true,

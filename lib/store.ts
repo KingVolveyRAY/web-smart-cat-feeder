@@ -200,6 +200,7 @@ async function issueCommand(client: PoolClient, config: LiveConfig, id: string, 
        SELECT 1 FROM pawsense_telemetry t WHERE t.device_id=$2
        AND t.observed_at > now() - $4::integer * interval '1 millisecond'
        AND ($3::jsonb ->> 'kind' <> 'feed' OR t.data ->> 'auger' = 'idle')
+       AND ($3::jsonb ->> 'kind' <> 'pump_auto' OR t.data #>> '{pumpControl,autoAvailable}' = 'true')
      ) AND NOT EXISTS (
        SELECT 1 FROM pawsense_commands WHERE device_id=$2
        AND status IN ('queued','sent') AND expires_at > now()

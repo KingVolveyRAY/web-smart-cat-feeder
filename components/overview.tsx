@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import {
-  formatDate, formatNumber, formatTime, WATER_ALERT_LEVEL, type DashboardData, type Telemetry,
+  formatDate, formatNumber, formatTime, pumpFaultMessages, WATER_ALERT_LEVEL, type DashboardData, type Telemetry,
 } from "@/lib/model";
 import { Card, Heading, Status } from "./primitives";
 
@@ -71,7 +71,10 @@ export function makeAlerts(data: DashboardData, online: boolean, authorized: boo
   if (data.mode === "live" && authorized && !online) alerts.push("Perangkat belum mengirim telemetri terbaru.");
   const telemetry = data.telemetry;
   if (telemetry) {
-    if (telemetry.waterLevel < WATER_ALERT_LEVEL) alerts.push("Level tangki air di bawah 20%. Isi ulang air minum.");
+    if (telemetry.waterLevel !== null && telemetry.waterLevel < WATER_ALERT_LEVEL) {
+      alerts.push("Level tangki air di bawah 20%. Isi ulang air minum.");
+    }
+    if (telemetry.pumpControl?.fault) alerts.push(pumpFaultMessages[telemetry.pumpControl.fault]);
     if (telemetry.auger === "jammed") alerts.push("Ulir pakan terdeteksi macet. Periksa perangkat.");
     if (!telemetry.lidClosed) alerts.push("Tutup tangki pakan terbuka. Periksa interlock di perangkat.");
   }
@@ -182,7 +185,11 @@ function Metric({ icon, label, value, unit, detail, tone, progress, delay, oled 
 }
 
 export function TelemetryCards({ telemetry, demo, online }: { telemetry: Telemetry | null; demo: boolean; online: boolean }) {
-  const tankLow = telemetry !== null && telemetry.waterLevel < WATER_ALERT_LEVEL;
+  const tankLevel = telemetry?.waterLevel ?? null;
+  const tankLow = tankLevel !== null && tankLevel < WATER_ALERT_LEVEL;
+  const waterVolume = telemetry?.waterMl ?? null;
+  const waterReading = waterVolume ?? telemetry?.waterDistanceCm ?? null;
+  const pumpControl = telemetry?.pumpControl;
 
   return (
     <section className="section-block" aria-labelledby="telemetry-title">
@@ -195,13 +202,17 @@ export function TelemetryCards({ telemetry, demo, online }: { telemetry: Telemet
       <div className="metrics-grid">
         <Metric icon={<Soup size={21} />} label="OLED Pakan" value={telemetry ? formatNumber(telemetry.foodG) : "—"}
           unit={telemetry ? "g" : undefined} detail="Berat pakan di mangkuk" tone="violet" delay={0} oled />
-        <Metric icon={<Droplet size={21} />} label="OLED Air" value={telemetry ? formatNumber(telemetry.waterMl) : "—"}
-          unit={telemetry ? "mL" : undefined} detail="Volume air di wadah" tone="blue" delay={0.045} oled />
-        <Metric icon={<Droplet size={21} />} label="Tangki air" value={telemetry ? formatNumber(telemetry.waterLevel) : "—"}
-          unit={telemetry ? "%" : undefined} detail={tankLow ? "Tangki perlu diisi ulang" : "Level tangki"}
-          progress={telemetry?.waterLevel} tone={tankLow ? "amber" : "blue"} delay={0.09} />
-        <Metric icon={<Waves size={21} />} label="Pompa sirkulasi" value={telemetry ? telemetry.pumpOn ? "Aktif" : "Berhenti" : "—"}
-          detail={telemetry?.pumpOn ? "Air sedang bersirkulasi" : telemetry ? "Sirkulasi dijeda" : "Menunggu status pompa"} tone="mint" delay={0.135} />
+        <Metric icon={<Droplet size={21} />} label="OLED Air" value={waterReading === null ? "—" : formatNumber(waterReading)}
+          unit={waterReading === null ? undefined : waterVolume === null ? "cm" : "mL"}
+          detail={waterReading === null ? "Menunggu pembacaan air" : waterVolume === null ? "Jarak ke permukaan air" : "Volume air di wadah"}
+          tone="blue" delay={0.045} oled />
+        <Metric icon={<Droplet size={21} />} label="Tangki air" value={tankLevel === null ? "—" : formatNumber(tankLevel)}
+          unit={tankLevel === null ? undefined : "%"} detail={tankLow ? "Tangki perlu diisi ulang" : "Level tangki"}
+          progress={tankLevel ?? undefined} tone={tankLow ? "amber" : "blue"} delay={0.09} />
+        <Metric icon={<Waves size={21} />} label="Pompa air" value={telemetry ? telemetry.pumpOn ? "Aktif" : "Berhenti" : "—"}
+          detail={pumpControl?.fault ? pumpFaultMessages[pumpControl.fault] : pumpControl?.mode === "auto" ? "Mode isi otomatis" :
+            telemetry?.pumpOn ? "Pompa sedang berjalan" : telemetry ? "Siap saat level tangki mencukupi" : "Menunggu status pompa"}
+          tone={pumpControl?.fault ? "amber" : "mint"} delay={0.135} />
       </div>
     </section>
   );

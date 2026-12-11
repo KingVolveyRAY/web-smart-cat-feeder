@@ -7,13 +7,25 @@ export const TELEMETRY_MAX_AGE = 30_000;
 
 export type LampState = "off" | "active" | "fault";
 export type AugerState = "idle" | "feeding" | "reversing" | "jammed";
+export type PumpControl = {
+  mode: "off" | "manual" | "auto";
+  autoAvailable: boolean;
+  fault?: "tank" | "timeout";
+};
+
+export const pumpFaultMessages = {
+  tank: "Pompa berhenti. Periksa level tangki dan sensor ultrasonik.",
+  timeout: "Batas waktu isi otomatis tercapai. Periksa aliran air dan pelampung.",
+} as const;
 
 export type Telemetry = {
   observedAt: string;
   foodG: number;
-  waterMl: number;
-  waterLevel: number;
+  waterMl: number | null;
+  waterLevel: number | null;
+  waterDistanceCm?: number;
   pumpOn: boolean;
+  pumpControl?: PumpControl;
   uvFood: LampState;
   uvWater: LampState;
   lidClosed: boolean;
@@ -30,7 +42,8 @@ export type ScheduleInput = {
 
 export type Schedule = ScheduleInput & { id: string };
 
-export type DeviceCommand = { kind: "feed"; grams: number } | { kind: "pump"; enabled: boolean };
+export type PumpCommand = { kind: "pump"; enabled: boolean } | { kind: "pump_auto" };
+export type DeviceCommand = { kind: "feed"; grams: number } | PumpCommand;
 export type CommandStatus = "queued" | "sent" | "completed" | "failed" | "expired";
 export type DeviceEventKind = "cat_detected" | "feeding_verified" | "consumption" | "scheduled_feed" | "jam";
 export type Activity = {

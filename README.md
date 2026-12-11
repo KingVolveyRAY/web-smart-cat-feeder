@@ -12,8 +12,8 @@ PawSense adalah dashboard IoT untuk memantau pakan dan air minum kucing dari jar
 
 | Fitur | Yang bisa dilakukan |
 | --- | --- |
-| **Ringkasan perangkat** | Lihat berat pakan dan volume air pada panel OLED, persentase tangki, pompa, ulir pakan, dan interlock tutup. |
-| **Pakan dan pompa** | Kirim perintah manual, atur jadwal pakan harian, dan lihat konfirmasi ESP32 di riwayat. |
+| **Ringkasan perangkat** | Lihat berat pakan, pembacaan air, level tangki, status pompa, ulir pakan, dan interlock tutup. |
+| **Pakan dan pompa** | Isi air secara manual atau dengan pelampung, atur jadwal pakan harian, dan lihat konfirmasi ESP32 di riwayat. |
 | **Kamera AI** | Buka snapshot ESP32-CAM atau gunakan webcam laptop untuk mendeteksi kucing di area mangkuk. |
 | **Nafsu makan** | Bandingkan porsi dengan sisa pakan per sesi dan pantau asupan rendah yang berulang. |
 | **Tren konsumsi** | Lihat grafik konsumsi pakan dan air sepanjang 7 atau 14 hari. |
@@ -175,7 +175,9 @@ Sinkronkan jam ESP32 melalui NTP. Waktu pengukuran memakai ISO 8601 dan jadwal h
 }
 ```
 
-`waterLevel` memakai persen dan `waterMl` menunjukkan volume pada wadah. Nilai `uvFood` dan `uvWater` bisa `active`, `off`, atau `fault`. Nilai `auger` bisa `idle`, `feeding`, `reversing`, atau `jammed`. `rssi` bersifat opsional. Dashboard menampilkan status offline setelah 30 detik tanpa telemetri terbaru.
+`waterLevel` memakai persen dan `waterMl` menunjukkan volume pada wadah. Gunakan `null` ketika pengukuran itu belum tersedia. Dengan `waterMl: null`, panel OLED Air menampilkan `waterDistanceCm` jika perangkat menyertakan jarak dari ultrasonik. Firmware pompa juga dapat melaporkan `pumpControl` dengan `mode` (`off`, `manual`, atau `auto`), `autoAvailable`, dan `fault` opsional (`tank` atau `timeout`). `pumpOn` menunjukkan keadaan keluaran pompa.
+
+Nilai `uvFood` dan `uvWater` bisa `active`, `off`, atau `fault`. Nilai `auger` bisa `idle`, `feeding`, `reversing`, atau `jammed`. `rssi` bersifat opsional. Dashboard menampilkan status offline setelah 30 detik tanpa telemetri terbaru.
 
 ### Contoh event konsumsi terukur
 
@@ -191,7 +193,7 @@ Sinkronkan jam ESP32 melalui NTP. Waktu pengukuran memakai ISO 8601 dan jadwal h
 
 - `cat_detected` dan `feeding_verified` menerima `confidence` (0–1) dan `snapshotJpeg` (JPEG base64 tanpa prefiks data URL, maksimal 192 KiB setelah dekode). `feeding_verified` juga bisa mencatat konsumsi terukur.
 - Untuk `scheduled_feed`, kirim `dispensedG`. Gunakan `jam` untuk mencatat kemacetan. Grafik menjumlahkan event `consumption` dan `feeding_verified`. Kirim setiap delta konsumsi hanya sekali meski kamera dan sensor sama-sama melaporkannya.
-- Perintah `feed` memakai target `grams` dari 10 hingga 100. Perintah `pump` memakai `enabled`. Riwayat menampilkan konfirmasi perangkat pada mode live. Perintah berlaku selama dua menit dan dapat dikirim ulang sesudah 15 detik jika belum dikonfirmasi.
+- Perintah `feed` memakai target `grams` dari 10 hingga 100. Pada sketch uji, `pump` dengan `enabled: true` memulai satu kali isi manual dan `enabled: false` menghentikan pompa serta mode otomatis. Perintah `pump_auto` mengaktifkan isi otomatis pada perangkat yang melaporkan `autoAvailable: true`. Perintah berlaku selama dua menit dan dapat dikirim ulang sesudah 15 detik jika belum dikonfirmasi.
 - Simpan ID perintah yang sudah mulai diproses secara persisten. Abaikan perintah kedaluwarsa dan kirim ulang konfirmasi untuk duplikat. Jalankan setiap jadwal sekali per ID per tanggal setempat.
 - Firmware menangani kalibrasi takaran, proteksi motor, batas isi mangkuk, dan interlock UV-C. Dashboard menampilkan status interlock tutup pakan, dan API tetap menerima kolom UV-C dari firmware.
 
@@ -215,6 +217,27 @@ Untuk load cell 4 kabel, sambungkan kabel eksitasi dan sinyal ke terminal `E+`, 
 3. Ganti beban dan kirim `STATUS` untuk melihat berat bersih di Serial Monitor. Nilai juga tampil di OLED pakan. Dengan Wi-Fi, API, dan kalibrasi tangki yang siap, `Telemetri HTTP 200` disusul pembaruan **OLED Pakan** di dashboard.
 
 Sketch mengirim `foodG` bernilai 0 ketika pembacaan HX711 belum tersedia. OLED fisik dan `STATUS` menunjukkan kesiapan sensor.
+
+#### OLED air dan pompa
+
+Pasang ultrasonik menghadap air di **tangki suplai**. Kalibrasikan dengan `TANK EMPTY` dan `TANK FULL`. OLED Air menampilkan jarak dalam cm dan kartu Tangki air menampilkan persentase hasil kalibrasi. OLED SSD1306 air memakai alamat `0x3C`, SDA **D16**, SCL **D4**, 3V3, dan GND.
+
+Gunakan skema ini untuk pompa DC dua kabel dan MOSFET kanal-N yang bisa dikendalikan oleh sinyal **3,3 V aktif-HIGH**. Pilih MOSFET, dioda, dan adaptor DC sesuai tegangan serta arus start pompa. ESP32 bisa mendapat daya dari USB.
+
+| Sambungan | Tujuan |
+| --- | --- |
+| ESP32 GPIO25 (D25) | Gate MOSFET melalui resistor 100–220 Ω |
+| Resistor 10 kΩ | Antara gate dan source agar pompa berhenti saat boot |
+| Source MOSFET | Negatif adaptor dan GND ESP32 |
+| Drain MOSFET | Negatif pompa |
+| Positif adaptor DC | Positif pompa |
+| Dioda flyback paralel pada pompa | Katoda bergaris ke positif pompa, anoda ke negatif pompa |
+
+1. Dengan air menutupi inlet pompa dan level tangki minimal 20%, kirim `PUMP ON` di Serial Monitor atau pilih **Status perangkat → Atur pompa → Isi manual**. Pompa berjalan hingga tiga detik. `PUMP OFF` atau **Hentikan** mematikan pompa dan mode otomatis.
+2. Untuk isi otomatis, pasang satu sakelar pelampung di mangkuk pada batas isi yang diinginkan. Sambungkan kontak ke **GPIO32 (D32)** dan **GND**, lalu setel `BOWL_FLOAT_CONNECTED = true` dan upload. Kontak harus tersambung ke GND saat air rendah dan terbuka saat air mencapai batas. Periksa dua posisi dengan `STATUS` sebelum memberi daya ke pompa.
+3. Kirim `PUMP AUTO` atau pilih **Aktifkan otomatis**. Setelah pelampung menunjukkan air rendah selama 1,5 detik, pompa boleh mulai jika tangki mencukupi. Pompa berhenti saat pelampung terbuka, level tangki terlalu rendah, atau pembacaan tangki kedaluwarsa. Batas awal isi otomatis delapan detik menghentikan dan menonaktifkan mode otomatis jika pelampung masih rendah. Sesuaikan `PUMP_AUTO_LIMIT_MS` berdasarkan laju pompa dan kapasitas aman mangkuk setelah uji manual.
+
+Posisikan batas minimum tangki di atas inlet pompa. Arahkan ujung keluaran selang di atas level air maksimum tangki dan mangkuk untuk mencegah sifon. Mode otomatis dimulai dalam keadaan mati setiap kali ESP32 dinyalakan.
 
 #### Jadwal motor
 

@@ -15,9 +15,15 @@ const imageSize = 192 * 1024;
 export const telemetrySchema = z.strictObject({
   observedAt,
   foodG,
-  waterMl,
-  waterLevel: z.number().min(0).max(100),
+  waterMl: waterMl.nullable(),
+  waterLevel: z.number().min(0).max(100).nullable(),
+  waterDistanceCm: z.number().min(2).max(430).optional(),
   pumpOn: z.boolean(),
+  pumpControl: z.strictObject({
+    mode: z.enum(["off", "manual", "auto"]),
+    autoAvailable: z.boolean(),
+    fault: z.enum(["tank", "timeout"]).optional(),
+  }).optional(),
   uvFood: lampState,
   uvWater: lampState,
   lidClosed: z.boolean(),
@@ -46,6 +52,7 @@ export const mealSchema = z.strictObject({
 export const commandSchema = z.discriminatedUnion("kind", [
   z.strictObject({ id: idSchema, kind: z.literal("feed"), grams }),
   z.strictObject({ id: idSchema, kind: z.literal("pump"), enabled: z.boolean() }),
+  z.strictObject({ id: idSchema, kind: z.literal("pump_auto") }),
 ]);
 
 export const acknowledgmentSchema = z.strictObject({
