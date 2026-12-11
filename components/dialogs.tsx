@@ -3,8 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { Camera, Minus, Plus, Waves } from "lucide-react";
 import {
-  formatShortDate, formatTime, PORTION_MAX, PORTION_MIN, pumpFaultMessages, WATER_ALERT_LEVEL,
-  type Activity, type PumpCommand, type PumpControl, type Schedule, type ScheduleInput, type Telemetry,
+  formatShortDate, formatTime, PORTION_MAX, PORTION_MIN, type Activity, type PumpCommand, type Schedule, type ScheduleInput,
 } from "@/lib/model";
 import { Dialog, Status } from "./primitives";
 
@@ -80,46 +79,17 @@ export function ScheduleDialog({ item, busy, error, onClose, onSubmit }: SubmitS
   );
 }
 
-export function PumpDialog({ demo, online, telemetry, busy, error, onClose, onSubmit }: SubmitState & {
-  demo: boolean; online: boolean; telemetry: Telemetry | null; onClose: () => void; onSubmit: (command: PumpCommand) => void;
+export function PumpDialog({ online, pumpOn, busy, error, onClose, onSubmit }: SubmitState & {
+  online: boolean; pumpOn: boolean; onClose: () => void; onSubmit: (command: PumpCommand) => void;
 }) {
-  const pumpOn = telemetry?.pumpOn ?? false;
-  const control: PumpControl | undefined = telemetry?.pumpControl ??
-    (demo ? { mode: pumpOn ? "auto" : "off", autoAvailable: true } : undefined);
-  const canSend = !busy && (demo || online);
-  if (control) {
-    const level = telemetry?.waterLevel ?? null;
-    const tankReady = level !== null && level >= WATER_ALERT_LEVEL;
-    return (
-      <Dialog title="Atur pompa air" onClose={onClose}>
-        <p className="dialog-description">
-          {control.mode === "auto" ? "Mode otomatis aktif. Pompa mengikuti pelampung mangkuk." :
-            "Isi manual menjalankan pompa hingga 3 detik."}
-        </p>
-        {!control.autoAvailable && <p className="dialog-description">Aktifkan pelampung mangkuk pada sketch untuk memakai mode otomatis.</p>}
-        {!online && !demo && <p className="dialog-description">Tunggu telemetri perangkat terbaru.</p>}
-        {!tankReady && <p className="dialog-description">Cek kalibrasi dan pastikan tangki berisi minimal {WATER_ALERT_LEVEL}%.</p>}
-        <FormError error={error || (control.fault ? pumpFaultMessages[control.fault] : "")} />
-        <div className="dialog-actions">
-          <button type="button" className="button quiet" disabled={!canSend || (!pumpOn && control.mode === "off")}
-            onClick={() => onSubmit({ kind: "pump", enabled: false })}>Hentikan</button>
-          <button type="button" className="button subtle" disabled={!canSend || pumpOn || !control.autoAvailable || control.mode === "auto"}
-            onClick={() => onSubmit({ kind: "pump_auto" })}>Aktifkan otomatis</button>
-          <button type="button" className="button primary" disabled={!canSend || !tankReady || pumpOn}
-            onClick={() => onSubmit({ kind: "pump", enabled: true })}><Waves size={16} /> Isi manual</button>
-        </div>
-      </Dialog>
-    );
-  }
-
   return (
     <Dialog title={pumpOn ? "Hentikan sirkulasi?" : "Nyalakan sirkulasi?"} onClose={onClose}>
-      <p className="dialog-description">{demo ? "Status pompa akan berubah pada simulasi." : online ?
+      <p className="dialog-description">{online ?
         "ESP32 akan melaporkan hasil perintah dan status pompa melalui telemetri." : "Perangkat belum mengirim telemetri terbaru."}</p>
       <FormError error={error} />
       <div className="dialog-actions">
         <button type="button" className="button quiet" onClick={onClose}>Batal</button>
-        <button type="button" className="button primary" disabled={!canSend} onClick={() => onSubmit({ kind: "pump", enabled: !pumpOn })}>
+        <button type="button" className="button primary" disabled={busy || !online} onClick={() => onSubmit({ kind: "pump", enabled: !pumpOn })}>
           <Waves size={16} />{busy ? "Mengirim…" : pumpOn ? "Hentikan pompa" : "Nyalakan pompa"}
         </button>
       </div>

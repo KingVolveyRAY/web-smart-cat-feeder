@@ -127,12 +127,12 @@ export function HistoryPanel({ activities }: { activities: Activity[] }) {
 
 const augerLabels = { idle: "Siaga", feeding: "Mengeluarkan pakan", reversing: "Auto-reverse", jammed: "Macet" };
 
-export function DevicePanel({ deviceId, telemetry, online, demo, onPump, onHelp }: {
+export function DevicePanel({ deviceId, telemetry, online, demo, onLegacyPump, onHelp }: {
   deviceId: string;
   telemetry: Telemetry | null;
   online: boolean;
   demo: boolean;
-  onPump: () => void;
+  onLegacyPump?: () => void;
   onHelp: () => void;
 }) {
   const items = [
@@ -152,7 +152,8 @@ export function DevicePanel({ deviceId, telemetry, online, demo, onPump, onHelp 
         <div key={label}><dt><Icon size={16} />{label}</dt><dd className={warning ? "warning-text" : undefined}>{value ?? "—"}</dd></div>
       ))}</dl>
       <div className="device-actions">
-        <button type="button" className="button subtle" onClick={onPump}><Waves size={17} /> Atur pompa</button>
+        {onLegacyPump ? <button type="button" className="button subtle" onClick={onLegacyPump}><Waves size={17} /> Sirkulasi lama</button> :
+          <a className="button subtle" href="#pompa-air"><Waves size={17} /> Atur pompa</a>}
         <button type="button" className="button quiet" onClick={onHelp}>Panduan koneksi</button>
       </div>
     </Card>

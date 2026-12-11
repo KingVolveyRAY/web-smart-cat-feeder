@@ -5,7 +5,10 @@ import { CheckCircle2, Info, LockKeyhole, TriangleAlert, X } from "lucide-react"
 import { webApi } from "@/lib/dashboard-client";
 import { emptyDashboard } from "@/lib/demo";
 import type { MealDraft } from "@/lib/meals";
-import { deviceIsOnline, PORTION_MAX, PORTION_MIN, type Activity, type DashboardData, type DeviceCommand, type Schedule, type ScheduleInput } from "@/lib/model";
+import {
+  deviceIsOnline, PORTION_MAX, PORTION_MIN, type Activity, type DashboardData, type DeviceCommand,
+  type PumpCommand, type Schedule, type ScheduleInput,
+} from "@/lib/model";
 import { AppetitePanel } from "./appetite";
 import { Analytics, CameraPanel } from "./insights";
 import { DevicePanel, HistoryPanel, Schedules } from "./management";
@@ -114,6 +117,9 @@ export function Dashboard({ initial, renderedAt }: { initial: DashboardData; ren
 
   const online = demo || deviceIsOnline(data.telemetry, now);
   const canRecordMeal = demo || authorized;
+  const legacyPump = !demo && data.telemetry !== null && !data.telemetry.pumpControl;
+  const pumpPending = data.activities.some(({ kind, status }) =>
+    (kind === "pump" || kind === "pump_auto") && (status === "queued" || status === "sent"));
   const markCatSeen = useCallback(() => {
     setMealDraft((draft) => draft && !draft.catSeen ? { ...draft, catSeen: true } : draft);
   }, []);
@@ -159,6 +165,7 @@ export function Dashboard({ initial, renderedAt }: { initial: DashboardData; ren
       const payload = JSON.stringify(command);
       if (commandAttempt.current?.payload !== payload) commandAttempt.current = { payload, id: crypto.randomUUID() };
       await apiAction("/commands", "POST", { id: commandAttempt.current.id, ...command });
+      commandAttempt.current = null;
       return;
     }
     const telemetry = data.telemetry!;
@@ -203,6 +210,9 @@ export function Dashboard({ initial, renderedAt }: { initial: DashboardData; ren
     if (!authorized) open({ kind: "login" });
     else void run(() => apiAction("/session", "DELETE"), "Sesi ditutup.", false);
   };
+  const submitPump = (command: PumpCommand, fromDialog = false) => void run(
+    () => sendCommand(command), demo ? "Status pompa simulasi diperbarui." : "Perintah pompa masuk antrean.", fromDialog,
+  );
 
   return (
     <div className="app-shell">
@@ -218,7 +228,8 @@ export function Dashboard({ initial, renderedAt }: { initial: DashboardData; ren
               {loadError || "Masuk untuk membuka data dan kontrol perangkat."}</span>
             {!authorized && <button type="button" className="button subtle compact" onClick={() => open({ kind: "login" })}>Masuk</button>}
           </div>}
-          <TelemetryCards telemetry={data.telemetry} demo={demo} online={online} />
+          <TelemetryCards telemetry={data.telemetry} demo={demo} online={online} canControl={demo || authorized}
+            busy={busy} pumpPending={pumpPending} onPump={submitPump} />
           <div className="dashboard-grid insights-grid">
             <Analytics trend={data.trend} />
             <CameraPanel snapshots={data.snapshots} demo={demo} canUseWebcam={canRecordMeal} onCatSeen={markCatSeen}
@@ -233,7 +244,7 @@ export function Dashboard({ initial, renderedAt }: { initial: DashboardData; ren
             <HistoryPanel activities={data.activities} />
           </div>
           <DevicePanel deviceId={data.deviceId} telemetry={data.telemetry} online={online} demo={demo}
-            onPump={() => requireSession({ kind: "pump" })} onHelp={() => open({ kind: "help" })} />
+            onLegacyPump={legacyPump ? () => requireSession({ kind: "pump" }) : undefined} onHelp={() => open({ kind: "help" })} />
           <footer className="page-footer"><span>PawSense · Smart Cat Feeder &amp; Waterer</span><span>Asia/Jakarta (WIB)</span></footer>
         </main>
       </div>
@@ -243,9 +254,8 @@ export function Dashboard({ initial, renderedAt }: { initial: DashboardData; ren
       </div>}
       {modal?.kind === "feed" && <FeedDialog demo={demo} online={online} onClose={close} error={error} busy={busy}
         onSubmit={(grams) => void run(() => sendCommand({ kind: "feed", grams }), demo ? "Simulasi pakan selesai." : "Perintah pakan masuk antrean.")} />}
-      {modal?.kind === "pump" && <PumpDialog demo={demo} online={online} telemetry={data.telemetry}
-        onClose={close} error={error} busy={busy}
-        onSubmit={(command) => void run(() => sendCommand(command), demo ? "Status pompa simulasi diperbarui." : "Perintah pompa masuk antrean.")} />}
+      {modal?.kind === "pump" && legacyPump && <PumpDialog online={online} pumpOn={data.telemetry?.pumpOn ?? false}
+        onClose={close} error={error} busy={busy} onSubmit={(command) => submitPump(command, true)} />}
       {modal?.kind === "schedule" && <ScheduleDialog item={modal.item} onClose={close} error={error} busy={busy}
         onSubmit={(schedule) => void run(() => updateSchedule(schedule, modal.item?.id), "Jadwal disimpan.")} />}
       {modal?.kind === "delete" && <DeleteDialog item={modal.item} onClose={close} error={error} busy={busy}

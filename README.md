@@ -233,9 +233,9 @@ Gunakan skema ini untuk pompa DC dua kabel dan MOSFET kanal-N yang bisa dikendal
 | Positif adaptor DC | Positif pompa |
 | Dioda flyback paralel pada pompa | Katoda bergaris ke positif pompa, anoda ke negatif pompa |
 
-1. Dengan air menutupi inlet pompa dan level tangki minimal 20%, kirim `PUMP ON` di Serial Monitor atau pilih **Status perangkat → Atur pompa → Isi manual**. Pompa berjalan hingga tiga detik. `PUMP OFF` atau **Hentikan** mematikan pompa dan mode otomatis.
+1. Setelah sketch pompa di-upload, masuk ke dashboard dan buka kartu **Pompa air** di bagian **Telemetri perangkat**. Dengan air menutupi inlet pompa dan tangki minimal 20%, pilih **Isi manual**. Pompa berjalan hingga tiga detik. Tombol **Hentikan** mematikan pompa dan mode otomatis.
 2. Untuk isi otomatis, pasang satu sakelar pelampung di mangkuk pada batas isi yang diinginkan. Sambungkan kontak ke **GPIO32 (D32)** dan **GND**, lalu setel `BOWL_FLOAT_CONNECTED = true` dan upload. Kontak harus tersambung ke GND saat air rendah dan terbuka saat air mencapai batas. Periksa dua posisi dengan `STATUS` sebelum memberi daya ke pompa.
-3. Kirim `PUMP AUTO` atau pilih **Aktifkan otomatis**. Setelah pelampung menunjukkan air rendah selama 1,5 detik, pompa boleh mulai jika tangki mencukupi. Pompa berhenti saat pelampung terbuka, level tangki terlalu rendah, atau pembacaan tangki kedaluwarsa. Batas awal isi otomatis delapan detik menghentikan dan menonaktifkan mode otomatis jika pelampung masih rendah. Sesuaikan `PUMP_AUTO_LIMIT_MS` berdasarkan laju pompa dan kapasitas aman mangkuk setelah uji manual.
+3. Pilih **Otomatis** di kartu **Pompa air**. Setelah pelampung menunjukkan air rendah selama 1,5 detik, pompa boleh mulai jika tangki mencukupi. Pompa berhenti saat pelampung terbuka, level tangki terlalu rendah, atau pembacaan tangki kedaluwarsa. Batas awal isi otomatis delapan detik menghentikan dan menonaktifkan mode otomatis jika pelampung masih rendah. Sesuaikan `PUMP_AUTO_LIMIT_MS` berdasarkan laju pompa dan kapasitas aman mangkuk setelah uji manual.
 
 Posisikan batas minimum tangki di atas inlet pompa. Arahkan ujung keluaran selang di atas level air maksimum tangki dan mangkuk untuk mencegah sifon. Mode otomatis dimulai dalam keadaan mati setiap kali ESP32 dinyalakan.
 

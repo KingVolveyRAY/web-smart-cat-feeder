@@ -6,7 +6,8 @@ import {
 } from "lucide-react";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import {
-  formatDate, formatNumber, formatTime, pumpFaultMessages, WATER_ALERT_LEVEL, type DashboardData, type Telemetry,
+  formatDate, formatNumber, formatTime, pumpFaultMessages, WATER_ALERT_LEVEL,
+  type DashboardData, type PumpCommand, type PumpControl, type Telemetry,
 } from "@/lib/model";
 import { Card, Heading, Status } from "./primitives";
 
@@ -168,11 +169,12 @@ export function Hero({ onFeed, onNavigate }: { onFeed: () => void; onNavigate: (
   );
 }
 
-function Metric({ icon, label, value, unit, detail, tone, progress, delay, oled = false }: {
-  icon: ReactNode; label: string; value: string; unit?: string; detail: ReactNode; tone: string; progress?: number; delay: number; oled?: boolean;
+function Metric({ id, icon, label, value, unit, detail, tone, progress, delay, oled = false, actions }: {
+  id?: string; icon: ReactNode; label: string; value: string; unit?: string; detail: ReactNode;
+  tone: string; progress?: number; delay: number; oled?: boolean; actions?: ReactNode;
 }) {
   return (
-    <Card className={"metric tone-" + tone} delay={delay}>
+    <Card id={id} className={"metric tone-" + tone} delay={delay}>
       <div className="metric-top"><span className="metric-icon">{icon}</span><span>{label}</span></div>
       <div className={oled ? "metric-value oled-readout" : "metric-value"}>{value}{unit && <small>{unit}</small>}</div>
       {progress !== undefined && <div className="meter" role="meter" aria-label={label}
@@ -180,16 +182,39 @@ function Metric({ icon, label, value, unit, detail, tone, progress, delay, oled 
         <span style={{ width: progress + "%" }} />
       </div>}
       <div className="metric-detail">{detail}</div>
+      {actions}
     </Card>
   );
 }
 
-export function TelemetryCards({ telemetry, demo, online }: { telemetry: Telemetry | null; demo: boolean; online: boolean }) {
+function pumpStatus({ canControl, online, control, pending, tankReady }: {
+  canControl: boolean; online: boolean; control?: PumpControl; pending: boolean; tankReady: boolean;
+}) {
+  if (!canControl) return "Masuk untuk mengendalikan pompa.";
+  if (!online) return "Tunggu ESP32 terhubung.";
+  if (!control) return "Upload sketch pompa ke ESP32 untuk membuka kontrol.";
+  if (pending) return "Menunggu konfirmasi ESP32.";
+  if (control.fault) return pumpFaultMessages[control.fault];
+  if (!tankReady) return "Kalibrasikan tangki dan pastikan level minimal 20%.";
+  if (control.mode === "auto") return "Mode isi otomatis aktif.";
+  return control.autoAvailable ? "Isi manual hingga 3 detik." : "Isi manual hingga 3 detik. Pasang pelampung untuk isi otomatis.";
+}
+
+export function TelemetryCards({ telemetry, demo, online, canControl, busy, pumpPending, onPump }: {
+  telemetry: Telemetry | null; demo: boolean; online: boolean; canControl: boolean; busy: boolean;
+  pumpPending: boolean; onPump: (command: PumpCommand) => void;
+}) {
   const tankLevel = telemetry?.waterLevel ?? null;
   const tankLow = tankLevel !== null && tankLevel < WATER_ALERT_LEVEL;
   const waterVolume = telemetry?.waterMl ?? null;
   const waterReading = waterVolume ?? telemetry?.waterDistanceCm ?? null;
-  const pumpControl = telemetry?.pumpControl;
+  const pumpOn = telemetry?.pumpOn ?? false;
+  const pumpControl: PumpControl | undefined = telemetry?.pumpControl ??
+    (demo ? { mode: pumpOn ? "auto" : "off", autoAvailable: true } : undefined);
+  const tankReady = tankLevel !== null && !tankLow;
+  const canSendPump = canControl && online && Boolean(pumpControl) && !busy;
+  const canStartPump = canSendPump && !pumpOn && !pumpPending;
+  const autoActive = pumpControl?.mode === "auto";
 
   return (
     <section className="section-block" aria-labelledby="telemetry-title">
@@ -209,10 +234,18 @@ export function TelemetryCards({ telemetry, demo, online }: { telemetry: Telemet
         <Metric icon={<Droplet size={21} />} label="Tangki air" value={tankLevel === null ? "—" : formatNumber(tankLevel)}
           unit={tankLevel === null ? undefined : "%"} detail={tankLow ? "Tangki perlu diisi ulang" : "Level tangki"}
           progress={tankLevel ?? undefined} tone={tankLow ? "amber" : "blue"} delay={0.09} />
-        <Metric icon={<Waves size={21} />} label="Pompa air" value={telemetry ? telemetry.pumpOn ? "Aktif" : "Berhenti" : "—"}
-          detail={pumpControl?.fault ? pumpFaultMessages[pumpControl.fault] : pumpControl?.mode === "auto" ? "Mode isi otomatis" :
-            telemetry?.pumpOn ? "Pompa sedang berjalan" : telemetry ? "Siap saat level tangki mencukupi" : "Menunggu status pompa"}
-          tone={pumpControl?.fault ? "amber" : "mint"} delay={0.135} />
+        <Metric id="pompa-air" icon={<Waves size={21} />} label="Pompa air" value={telemetry && online ? pumpOn ? "Aktif" : "Berhenti" : "—"}
+          detail={<span id="pump-status" role="status">{pumpStatus({ canControl, online, control: pumpControl, pending: pumpPending, tankReady })}</span>}
+          tone={pumpControl?.fault ? "amber" : "mint"} delay={0.135}
+          actions={<div className="pump-actions" role="group" aria-label="Kontrol pompa air" aria-describedby="pump-status">
+            <button type="button" className="button primary compact" disabled={!canStartPump || !tankReady}
+              onClick={() => onPump({ kind: "pump", enabled: true })}>Isi manual</button>
+            <button type="button" className="button subtle compact" aria-pressed={autoActive}
+              disabled={!canStartPump || !pumpControl?.autoAvailable || autoActive}
+              onClick={() => onPump({ kind: "pump_auto" })}>Otomatis</button>
+            <button type="button" className="button quiet compact" disabled={!canSendPump || (!pumpOn && !autoActive)}
+              onClick={() => onPump({ kind: "pump", enabled: false })}>Hentikan</button>
+          </div>} />
       </div>
     </section>
   );
