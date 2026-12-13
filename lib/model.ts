@@ -5,7 +5,6 @@ export const DEFAULT_DEVICE = "feeder-01";
 export const WATER_ALERT_LEVEL = 20;
 export const TELEMETRY_MAX_AGE = 30_000;
 
-export type LampState = "off" | "active" | "fault";
 export type AugerState = "idle" | "feeding" | "reversing" | "jammed";
 export type PumpControl = {
   mode: "off" | "manual" | "auto";
@@ -24,10 +23,9 @@ export type Telemetry = {
   waterMl: number | null;
   waterLevel: number | null;
   waterDistanceCm?: number;
+  waterScale?: "ready" | "offline" | "uncalibrated" | "range";
   pumpOn: boolean;
   pumpControl?: PumpControl;
-  uvFood: LampState;
-  uvWater: LampState;
   lidClosed: boolean;
   auger: AugerState;
   rssi?: number;

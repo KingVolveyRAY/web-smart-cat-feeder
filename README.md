@@ -14,7 +14,7 @@ PawSense adalah dashboard IoT untuk memantau pakan dan air minum kucing dari jar
 | --- | --- |
 | **Ringkasan perangkat** | Lihat berat pakan, pembacaan air, level tangki, status pompa, ulir pakan, dan interlock tutup. |
 | **Pakan dan pompa** | Isi air secara manual atau dengan pelampung, atur jadwal pakan harian, dan lihat konfirmasi ESP32 di riwayat. |
-| **Kamera AI** | Buka snapshot ESP32-CAM atau gunakan webcam laptop untuk mendeteksi kucing di area mangkuk. |
+| **Kamera AI** | Gunakan webcam USB atau kamera laptop untuk mendeteksi kucing di area mangkuk. |
 | **Nafsu makan** | Bandingkan porsi dengan sisa pakan per sesi dan pantau asupan rendah yang berulang. |
 | **Tren konsumsi** | Lihat grafik konsumsi pakan dan air sepanjang 7 atau 14 hari. |
 
@@ -94,7 +94,7 @@ Mode demo memakai penyimpanan browser. Mode live menyimpan riwayat per feeder di
 | [`lib/`](lib/) | Tipe data, validasi payload, aturan asupan, dan akses database |
 | [`db/schema.sql`](db/schema.sql) | Tabel telemetri, jadwal, event, perintah, dan sesi makan |
 | [`scripts/`](scripts/) | Migrasi database dan bridge MQTT |
-| [`firmware/PawSenseUji/`](firmware/PawSenseUji/) | Sketch ESP32 DevKit untuk uji HX711 pakan, ultrasonik, dua OLED, dan stepper dengan jadwal WIB |
+| [`firmware/PawSenseUji/`](firmware/PawSenseUji/) | Sketch ESP32 DevKit untuk dua HX711 (pakan dan air), ultrasonik, dua OLED, dan stepper dengan jadwal WIB |
 
 ## Neon dan Vercel
 
@@ -167,17 +167,17 @@ Sinkronkan jam ESP32 melalui NTP. Waktu pengukuran memakai ISO 8601 dan jadwal h
   "waterMl": 245,
   "waterLevel": 68,
   "pumpOn": true,
-  "uvFood": "off",
-  "uvWater": "active",
+  "waterScale": "ready",
+  "waterDistanceCm": 8.2,
   "lidClosed": true,
   "auger": "idle",
   "rssi": -54
 }
 ```
 
-`waterLevel` memakai persen dan `waterMl` menunjukkan volume pada wadah. Gunakan `null` ketika pengukuran itu belum tersedia. Dengan `waterMl: null`, panel OLED Air menampilkan `waterDistanceCm` jika perangkat menyertakan jarak dari ultrasonik. Firmware pompa juga dapat melaporkan `pumpControl` dengan `mode` (`off`, `manual`, atau `auto`), `autoAvailable`, dan `fault` opsional (`tank` atau `timeout`). `pumpOn` menunjukkan keadaan keluaran pompa.
+`waterLevel` memakai persen dan `waterMl` menunjukkan volume pada wadah. Gunakan `null` ketika pengukuran itu belum tersedia. Pada sketch dua timbangan, `waterScale` bernilai `ready` saat volume tersedia. Status `offline`, `uncalibrated`, atau `range` mengirim `waterMl: null`. Kartu Tangki air menampilkan jarak ultrasonik `waterDistanceCm`. Firmware lama tanpa `waterScale` tetap dapat menampilkan jarak di OLED Air saat volume belum tersedia. Firmware pompa juga dapat melaporkan `pumpControl` dengan `mode` (`off`, `manual`, atau `auto`), `autoAvailable`, dan `fault` opsional (`tank` atau `timeout`). `pumpOn` menunjukkan keadaan keluaran pompa.
 
-Nilai `uvFood` dan `uvWater` bisa `active`, `off`, atau `fault`. Nilai `auger` bisa `idle`, `feeding`, `reversing`, atau `jammed`. `rssi` bersifat opsional. Dashboard menampilkan status offline setelah 30 detik tanpa telemetri terbaru.
+Nilai `auger` bisa `idle`, `feeding`, `reversing`, atau `jammed`. `rssi` bersifat opsional. Dashboard menampilkan status offline setelah 30 detik tanpa telemetri terbaru.
 
 ### Contoh event konsumsi terukur
 
@@ -201,26 +201,25 @@ Nilai `uvFood` dan `uvWater` bisa `active`, `off`, atau `fault`. Nilai `auger` b
 
 Buka [`PawSenseUji.ino`](firmware/PawSenseUji/PawSenseUji.ino) di Arduino IDE. Pilih **ESP32 Dev Module**, instal **ArduinoJson 7**, **U8g2**, dan **HX711 by Rob Tillaart** (diuji dengan versi `0.7.0`). Isi `WIFI_SSID`, `WIFI_PASSWORD`, dan `DEVICE_TOKEN` sebelum upload.
 
-#### Load cell pakan
+#### Dua load cell dan dua HX711
 
-| HX711 | ESP32 DevKit |
-| --- | --- |
-| VCC | 3V3 |
-| GND | GND |
-| DT atau DOUT | GPIO18 (D18) |
-| SCK atau CLK | GPIO19 (D19) |
+| Pin | HX711 pakan | HX711 air |
+| --- | --- | --- |
+| VCC | 3V3 | 3V3 |
+| GND | GND | GND |
+| DT / DOUT | D18 | D33 |
+| SCK / CLK | D19 | D26 |
 
-Untuk load cell 4 kabel, sambungkan kabel eksitasi dan sinyal ke terminal `E+`, `E-`, `A+`, dan `A-` sesuai pinout load cell. Untuk load cell batang, kencangkan ujung tetap pada alas dan pasang dudukan mangkuk pada ujung pengukur.
+Gunakan satu modul per mangkuk. Hubungkan eksitasi ke E+/E− dan sinyal ke A+/A− sesuai panduan masing-masing load cell. Kencangkan ujung tetap ke rangka. Ujung bebas menahan platform. Pastikan selang, kabel dan dudukan tidak menekan mangkuk.
 
-1. Buka **Serial Monitor 115200** dengan **Newline**. Letakkan mangkuk kosong, tunggu pembacaan stabil, lalu kirim `TARE FOOD`.
-2. Taruh beban yang sudah diketahui beratnya. Tunggu sekitar dua detik, lalu kirim `CAL FOOD 100` jika berat acuannya 100 g. ESP32 menyimpan kalibrasi di memori internal.
-3. Ganti beban dan kirim `STATUS` untuk melihat berat bersih di Serial Monitor. Nilai juga tampil di OLED pakan. Dengan Wi-Fi, API, dan kalibrasi tangki yang siap, `Telemetri HTTP 200` disusul pembaruan **OLED Pakan** di dashboard.
-
-Sketch mengirim `foodG` bernilai 0 ketika pembacaan HX711 belum tersedia. OLED fisik dan `STATUS` menunjukkan kesiapan sensor.
+1. Hentikan pompa dan motor. Di Serial Monitor pilih 115200 baud dan Newline. Pasang kedua mangkuk kosong, tunggu stabil lalu kirim `TARE FOOD` dan `TARE WATER` secara terpisah.
+2. Letakkan beban acuan 100 g di mangkuk pakan. Tunggu stabil dan kirim `CAL FOOD 100`. Pindahkan beban ke mangkuk air, tunggu stabil dan kirim `CAL WATER 100`. Ganti angka sesuai berat nyata dalam gram. Kalibrasi masing-masing tersimpan terpisah. Kalibrasi pakan lama tetap berlaku bila dudukannya tidak berubah.
+3. Angkat beban, cek `STATUS`, lalu uji satu mangkuk bergantian. OLED Pakan menampilkan gram dan OLED Air memperkirakan volume air tawar dari berat bersih (1 g ≈ 1 mL). Setelah telemetri diterima, bandingkan dengan kartu masing-masing. Angka di mangkuk menunjukkan sisa air, bukan total yang diminum.
+4. Jika HX711 air belum siap, dashboard menampilkan status sensor. Jarak dan persentase tangki tetap berasal dari ultrasonik. Pengaman isi otomatis tetap memakai pelampung terpisah.
 
 #### OLED air dan pompa
 
-Pasang ultrasonik menghadap air di **tangki suplai**. Kalibrasikan dengan `TANK EMPTY` dan `TANK FULL`. OLED Air menampilkan jarak dalam cm dan kartu Tangki air menampilkan persentase hasil kalibrasi. OLED SSD1306 air memakai alamat `0x3C`, SDA **D16**, SCL **D4**, 3V3, dan GND.
+Pasang ultrasonik menghadap air di **tangki suplai**. Kalibrasikan dengan `TANK EMPTY` dan `TANK FULL`. TRIG ke D5. Dari ECHO 5 V pasang 1 kΩ ke titik D34 dan 1,8 kΩ dari titik itu ke GND. Gunakan resistor 1%. OLED pakan memakai SDA D21 dan SCL D17. Kedua layar menempati bus terpisah. OLED SSD1306 air memakai alamat `0x3C`, SDA **D16**, SCL **D4**, 3V3, dan GND.
 
 Gunakan skema ini untuk pompa DC dua kabel dan MOSFET kanal-N yang bisa dikendalikan oleh sinyal **3,3 V aktif-HIGH**. Pilih MOSFET, dioda, dan adaptor DC sesuai tegangan serta arus start pompa. ESP32 bisa mendapat daya dari USB.
 

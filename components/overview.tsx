@@ -207,7 +207,15 @@ export function TelemetryCards({ telemetry, demo, online, canControl, busy, pump
   const tankLevel = telemetry?.waterLevel ?? null;
   const tankLow = tankLevel !== null && tankLevel < WATER_ALERT_LEVEL;
   const waterVolume = telemetry?.waterMl ?? null;
-  const waterReading = waterVolume ?? telemetry?.waterDistanceCm ?? null;
+  const distance = telemetry?.waterDistanceCm;
+  const waterScale = telemetry?.waterScale;
+  const waterReading = waterVolume ?? (waterScale ? null : distance ?? null);
+  const scaleDetails = {
+    ready: "Air di mangkuk · HX711",
+    offline: "Menunggu HX711 air",
+    uncalibrated: "Kalibrasi timbangan air",
+    range: "Periksa beban mangkuk air",
+  };
   const pumpOn = telemetry?.pumpOn ?? false;
   const pumpControl: PumpControl | undefined = telemetry?.pumpControl ??
     (demo ? { mode: pumpOn ? "auto" : "off", autoAvailable: true } : undefined);
@@ -229,10 +237,12 @@ export function TelemetryCards({ telemetry, demo, online, canControl, busy, pump
           unit={telemetry ? "g" : undefined} detail="Berat pakan di mangkuk" tone="violet" delay={0} oled />
         <Metric icon={<Droplet size={21} />} label="OLED Air" value={waterReading === null ? "—" : formatNumber(waterReading)}
           unit={waterReading === null ? undefined : waterVolume === null ? "cm" : "mL"}
-          detail={waterReading === null ? "Menunggu pembacaan air" : waterVolume === null ? "Jarak ke permukaan air" : "Volume air di wadah"}
+          detail={waterScale ? scaleDetails[waterScale] : waterReading === null ? "Menunggu pembacaan air"
+            : waterVolume === null ? "Jarak ke permukaan air" : "Volume air di wadah"}
           tone="blue" delay={0.045} oled />
         <Metric icon={<Droplet size={21} />} label="Tangki air" value={tankLevel === null ? "—" : formatNumber(tankLevel)}
-          unit={tankLevel === null ? undefined : "%"} detail={tankLow ? "Tangki perlu diisi ulang" : "Level tangki"}
+          unit={tankLevel === null ? undefined : "%"} detail={tankLow ? "Tangki perlu diisi ulang"
+            : distance === undefined ? "Level tangki" : "Jarak sensor " + formatNumber(distance) + " cm"}
           progress={tankLevel ?? undefined} tone={tankLow ? "amber" : "blue"} delay={0.09} />
         <Metric id="pompa-air" icon={<Waves size={21} />} label="Pompa air" value={telemetry && online ? pumpOn ? "Aktif" : "Berhenti" : "—"}
           detail={<span id="pump-status" role="status">{pumpStatus({ canControl, online, control: pumpControl, pending: pumpPending, tankReady })}</span>}

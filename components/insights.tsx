@@ -125,7 +125,7 @@ export function CameraPanel({ snapshots, demo, canUseWebcam, onOpen, onCatSeen }
   onOpen: () => void;
   onCatSeen: () => void;
 }) {
-  const [webcamSelected, setWebcamSelected] = useState(false);
+  const [webcamSelected, setWebcamSelected] = useState(!demo);
   const webcam = canUseWebcam && webcamSelected;
   const current = snapshots[0];
   return (
@@ -141,7 +141,7 @@ export function CameraPanel({ snapshots, demo, canUseWebcam, onOpen, onCatSeen }
         <button className="camera-frame" type="button" aria-label="Buka galeri snapshot" onClick={onOpen}>
           {/* The live image is served by an authenticated, non-cacheable route. */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={current.snapshot} alt={demo ? "Ilustrasi kucing sedang makan" : "Snapshot terbaru dari ESP32-CAM"} />
+          <img src={current.snapshot} alt={demo ? "Ilustrasi kucing sedang makan" : "Snapshot terakhir"} />
           <span className="camera-mark"><span />{demo ? "SIMULASI" : "SNAPSHOT"}</span>
           <span className="camera-expand"><Maximize2 size={15} /></span>
         </button>
@@ -151,7 +151,7 @@ export function CameraPanel({ snapshots, demo, canUseWebcam, onOpen, onCatSeen }
           {current.confidence !== undefined && <Status dot={false}>{Math.round(current.confidence * 100)}% AI</Status>}
         </div>
         <button type="button" className="text-action camera-link" onClick={onOpen}>Riwayat snapshot <ArrowUpRight size={15} /></button>
-      </> : <div className="empty camera-empty"><Camera size={30} /><p>Belum ada snapshot dari ESP32-CAM.</p></div>}
+      </> : <div className="empty camera-empty"><Camera size={30} /><p>Belum ada snapshot tersimpan.</p></div>}
     </Card>
   );
 }

@@ -24,11 +24,16 @@ export const telemetrySchema = z.strictObject({
     autoAvailable: z.boolean(),
     fault: z.enum(["tank", "timeout"]).optional(),
   }).optional(),
-  uvFood: lampState,
-  uvWater: lampState,
+  // Accept legacy telemetry without requiring obsolete hardware.
+  uvFood: lampState.optional(),
+  uvWater: lampState.optional(),
+  waterScale: z.enum(["ready", "offline", "uncalibrated", "range"]).optional(),
   lidClosed: z.boolean(),
   auger: z.enum(["idle", "feeding", "reversing", "jammed"]),
   rssi: z.number().int().min(-120).max(0).optional(),
+}).refine((sample) => sample.waterScale === undefined ||
+  (sample.waterScale === "ready") === (sample.waterMl !== null), {
+  path: ["waterMl"], message: "Water volume must match scale readiness.",
 });
 
 export const scheduleSchema = z.strictObject({
