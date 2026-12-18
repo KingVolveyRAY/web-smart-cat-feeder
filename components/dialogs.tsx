@@ -18,16 +18,16 @@ function FormError({ error }: { error: string }) {
   return error ? <p className="form-error" role="alert">{error}</p> : null;
 }
 
-export function FeedDialog({ demo, online, busy, error, onClose, onSubmit }: SubmitState & {
-  demo: boolean; online: boolean; onClose: () => void; onSubmit: (grams: number) => void;
+export function FeedDialog({ demo, blocked, busy, error, onClose, onSubmit }: SubmitState & {
+  demo: boolean; blocked: string; onClose: () => void; onSubmit: (grams: number) => void;
 }) {
   const [grams, setGrams] = useState("30");
   const adjust = (difference: number) => setGrams(String(Math.min(PORTION_MAX, Math.max(PORTION_MIN, (Number(grams) || 0) + difference))));
   return (
     <Dialog title="Beri pakan" onClose={onClose}>
-      <form onSubmit={(event) => { event.preventDefault(); onSubmit(Number(grams)); }}>
-        <p className="dialog-description">{demo ? "Coba pengeluaran pakan dalam simulasi." : online ?
-          "Perangkat akan menakar porsi berdasarkan berat di mangkuk." : "Tunggu telemetri terbaru sebelum mengirim perintah."}</p>
+      <form onSubmit={(event) => { event.preventDefault(); if (!blocked && !busy) onSubmit(Number(grams)); }}>
+        <p className="dialog-description">{demo ? "Coba pengeluaran pakan dalam simulasi." :
+          blocked || "Stepper menambah pakan sampai berat porsi terukur."}</p>
         <label className="field-label" htmlFor="feed-grams">Target porsi (g)</label>
         <div className="portion-stepper">
           <button type="button" className="icon-button" aria-label="Kurangi 5 gram" onClick={() => adjust(-5)}><Minus size={19} /></button>
@@ -42,7 +42,7 @@ export function FeedDialog({ demo, online, busy, error, onClose, onSubmit }: Sub
         <FormError error={error} />
         <div className="dialog-actions">
           <button type="button" className="button quiet" onClick={onClose}>Batal</button>
-          <button type="submit" className="button primary" disabled={busy || !(demo || online)}>
+          <button type="submit" className="button primary" disabled={busy || Boolean(blocked)}>
             {busy ? "Mengirim…" : demo ? "Simulasikan pakan" : "Kirim perintah"}
           </button>
         </div>

@@ -6,6 +6,19 @@ export const WATER_ALERT_LEVEL = 20;
 export const TELEMETRY_MAX_AGE = 30_000;
 
 export type AugerState = "idle" | "feeding" | "reversing" | "jammed";
+export type ScaleStatus = "ready" | "offline" | "uncalibrated" | "range";
+export const feedFaultMessages = {
+  disarmed: "Motor dihentikan dengan DISARM.",
+  scale: "Timbangan pakan tidak stabil atau belum siap.",
+  bowl_moved: "Berat mangkuk berubah mendadak. Periksa posisi mangkuk.",
+  no_flow: "Pakan tidak bertambah. Periksa isi hopper dan putaran ulir.",
+  limit: "Batas putaran atau waktu tercapai sebelum porsi lengkap.",
+} as const;
+export type FeedControl = {
+  armed: boolean;
+  scale: ScaleStatus;
+  fault?: keyof typeof feedFaultMessages;
+};
 export type PumpControl = {
   mode: "off" | "manual" | "auto";
   autoAvailable: boolean;
@@ -23,11 +36,12 @@ export type Telemetry = {
   waterMl: number | null;
   waterLevel: number | null;
   waterDistanceCm?: number;
-  waterScale?: "ready" | "offline" | "uncalibrated" | "range";
+  waterScale?: ScaleStatus;
   pumpOn: boolean;
   pumpControl?: PumpControl;
-  lidClosed: boolean;
+  lidClosed?: boolean;
   auger: AugerState;
+  feedControl?: FeedControl;
   rssi?: number;
 };
 
@@ -115,6 +129,18 @@ export function recentDays(now: Date, days = 14) {
 
 export function deviceIsOnline(telemetry: Telemetry | null, now: Date) {
   return telemetry !== null && now.getTime() - Date.parse(telemetry.observedAt) <= TELEMETRY_MAX_AGE;
+}
+
+export function feedUnavailable(telemetry: Telemetry | null, online: boolean) {
+  if (!online || !telemetry) return "Tunggu telemetri terbaru dari ESP32.";
+  if (!telemetry.feedControl) return "Unggah sketch PawSense Live untuk menakar pakan.";
+  if (telemetry.auger !== "idle") return "Tunggu motor kembali siaga.";
+  if (telemetry.feedControl.scale !== "ready") {
+    return telemetry.feedControl.scale === "uncalibrated" ? "Kalibrasi timbangan pakan dengan TARE FOOD dan CAL FOOD." :
+      "Periksa timbangan pakan dan posisi mangkuk.";
+  }
+  if (!telemetry.feedControl.armed) return "Kirim ARM di Serial Monitor saat perangkat siap.";
+  return "";
 }
 
 export function upcomingSchedule(schedules: Schedule[], now: Date) {

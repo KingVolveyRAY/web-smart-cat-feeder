@@ -6,7 +6,7 @@ import {
   Trash2, TriangleAlert, Waves, Wifi,
 } from "lucide-react";
 import {
-  formatNumber, formatShortDate, formatTime, upcomingSchedule, type Activity, type Schedule, type Telemetry,
+  feedUnavailable, formatNumber, formatShortDate, formatTime, upcomingSchedule, type Activity, type Schedule, type Telemetry,
 } from "@/lib/model";
 import { Card, Heading, Status } from "./primitives";
 
@@ -56,7 +56,8 @@ export function activityDescription(item: Activity) {
   switch (item.kind) {
     case "feed": return {
       name: "Pakan manual", icon: Soup, tone: "violet",
-      detail: item.dispensedG === undefined ? item.grams + " g diminta" : formatNumber(item.dispensedG) + " g keluar",
+      detail: item.dispensedG === undefined ? item.grams + " g diminta" :
+        item.dispensedG > 0 ? formatNumber(item.dispensedG) + " g terukur" : "Pakan belum terukur",
     };
     case "pump": return {
       name: item.enabled ? "Nyalakan pompa" : "Hentikan pompa", icon: Waves, tone: "blue",
@@ -64,7 +65,8 @@ export function activityDescription(item: Activity) {
     };
     case "pump_auto": return { name: "Aktifkan isi otomatis", icon: Waves, tone: "blue", detail: "Pompa air" };
     case "scheduled_feed": return {
-      name: "Pakan terjadwal", icon: CalendarClock, tone: "violet", detail: formatNumber(item.dispensedG ?? 0) + " g keluar",
+      name: "Pakan terjadwal", icon: CalendarClock, tone: "violet",
+      detail: item.dispensedG ? formatNumber(item.dispensedG) + " g terukur" : "Pakan belum terukur",
     };
     case "feeding_verified": return {
       name: "Makan terverifikasi", icon: ScanLine, tone: "mint",
@@ -81,13 +83,16 @@ export function activityDescription(item: Activity) {
         item.waterMl ? formatNumber(item.waterMl) + " mL air" : "",
       ].filter(Boolean).join(" · "),
     };
-    case "jam": return { name: "Ulir pakan macet", icon: TriangleAlert, tone: "amber", detail: "Peringatan perangkat" };
+    case "jam": return {
+      name: "Pemberian pakan terhenti", icon: TriangleAlert, tone: "amber",
+      detail: item.dispensedG ? formatNumber(item.dispensedG) + " g terukur" : "Periksa motor dan timbangan",
+    };
   }
 }
 
 const activityFilters = [
   { name: "Semua", test: () => true },
-  { name: "Pakan", test: (item: Activity) => ["feed", "scheduled_feed"].includes(item.kind) || Boolean(item.foodG) },
+  { name: "Pakan", test: (item: Activity) => ["feed", "scheduled_feed", "jam"].includes(item.kind) || Boolean(item.foodG) },
   { name: "Air", test: (item: Activity) => item.kind === "pump" || item.kind === "pump_auto" || (item.waterMl ?? 0) > 0 },
   { name: "Kamera", test: (item: Activity) => ["feeding_verified", "cat_detected"].includes(item.kind) },
 ];
@@ -109,7 +114,8 @@ export function HistoryPanel({ activities }: { activities: Activity[] }) {
       {shown.length ? <ul className="timeline">
         {shown.slice(0, expanded ? shown.length : 4).map((item) => {
           const { name, tone, icon: Icon, detail } = activityDescription(item);
-          const state = item.status ? stateLabels[item.status] : null;
+          const state = item.kind === "feed" && item.status === "completed" && !item.dispensedG
+            ? ["Belum terukur", "amber"] as const : item.status ? stateLabels[item.status] : null;
           return <li key={item.id}>
             <span className={"timeline-icon tone-" + tone}><Icon size={17} /></span>
             <div className="timeline-copy"><strong>{name}</strong><small>{detail}</small></div>
@@ -135,9 +141,10 @@ export function DevicePanel({ deviceId, telemetry, online, demo, onLegacyPump, o
   onLegacyPump?: () => void;
   onHelp: () => void;
 }) {
+  const feedBlock = demo ? "" : feedUnavailable(telemetry, online);
   const items = [
     { label: "Ulir pakan", icon: CircuitBoard, value: telemetry && augerLabels[telemetry.auger], warning: telemetry?.auger === "jammed" },
-    { label: "Interlock tutup pakan", icon: ShieldCheck, value: telemetry && (telemetry.lidClosed ? "Tertutup" : "Terbuka"), warning: telemetry?.lidClosed === false },
+    { label: "Penakaran pakan", icon: ShieldCheck, value: demo ? "Simulasi" : feedBlock || "Siap", warning: Boolean(feedBlock) },
     { label: "Pompa air", icon: Waves, value: telemetry && (telemetry.pumpOn ? "Aktif" : "Berhenti") },
     { label: "Sinyal Wi-Fi", icon: Wifi, value: telemetry?.rssi !== undefined ? telemetry.rssi + " dBm" : null },
   ];
@@ -145,7 +152,7 @@ export function DevicePanel({ deviceId, telemetry, online, demo, onLegacyPump, o
   return (
     <Card id="perangkat" className="device-card" hover={false}>
       <div className="panel-heading">
-        <div><Heading lines={["Status perangkat"]} /><p>{deviceId} · ESP32-WROOM-32D</p></div>
+        <div><Heading lines={["Status perangkat"]} /><p>{deviceId} · ESP32 DevKit</p></div>
         <Status tone={demo ? "violet" : online ? "mint" : "muted"}>{demo ? "Simulasi" : online ? "Terhubung" : "Offline"}</Status>
       </div>
       <dl className="device-grid">{items.map(({ label, icon: Icon, value, warning }) => (

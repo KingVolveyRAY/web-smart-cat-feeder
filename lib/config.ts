@@ -3,7 +3,7 @@ import { DEFAULT_DEVICE } from "./model";
 export type LiveConfig = { deviceId: string; databaseUrl: string; accessKey: string; deviceToken: string };
 
 export function dashboardMode() {
-  return process.env.IOT_MODE === "live" ? "live" : "demo";
+  return process.env.VERCEL_ENV === "production" || process.env.IOT_MODE === "live" ? "live" : "demo";
 }
 
 export function configuredDeviceId() {

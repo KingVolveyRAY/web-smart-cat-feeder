@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import {
-  formatDate, formatNumber, formatTime, pumpFaultMessages, WATER_ALERT_LEVEL,
+  feedFaultMessages, formatDate, formatNumber, formatTime, pumpFaultMessages, WATER_ALERT_LEVEL,
   type DashboardData, type PumpCommand, type PumpControl, type Telemetry,
 } from "@/lib/model";
 import { Card, Heading, Status } from "./primitives";
@@ -76,8 +76,11 @@ export function makeAlerts(data: DashboardData, online: boolean, authorized: boo
       alerts.push("Level tangki air di bawah 20%. Isi ulang air minum.");
     }
     if (telemetry.pumpControl?.fault) alerts.push(pumpFaultMessages[telemetry.pumpControl.fault]);
+    if (telemetry.feedControl?.fault) alerts.push(feedFaultMessages[telemetry.feedControl.fault]);
     if (telemetry.auger === "jammed") alerts.push("Ulir pakan terdeteksi macet. Periksa perangkat.");
-    if (!telemetry.lidClosed) alerts.push("Tutup tangki pakan terbuka. Periksa interlock di perangkat.");
+    if (telemetry.lidClosed === false && telemetry.feedControl) {
+      alerts.push("Tutup tangki pakan terbuka. Periksa interlock di perangkat.");
+    }
   }
   return alerts;
 }
@@ -205,6 +208,14 @@ export function TelemetryCards({ telemetry, demo, online, canControl, busy, pump
   pumpPending: boolean; onPump: (command: PumpCommand) => void;
 }) {
   const tankLevel = telemetry?.waterLevel ?? null;
+  const foodScale = telemetry?.feedControl?.scale;
+  const foodWeight = !foodScale || foodScale === "ready" ? telemetry?.foodG : undefined;
+  const foodScaleDetails = {
+    ready: "Berat pakan di mangkuk",
+    offline: "Menunggu HX711 pakan",
+    uncalibrated: "Kalibrasi timbangan pakan",
+    range: "Periksa beban mangkuk pakan",
+  };
   const tankLow = tankLevel !== null && tankLevel < WATER_ALERT_LEVEL;
   const waterVolume = telemetry?.waterMl ?? null;
   const distance = telemetry?.waterDistanceCm;
@@ -233,8 +244,9 @@ export function TelemetryCards({ telemetry, demo, online, canControl, busy, pump
         </span>
       </div>
       <div className="metrics-grid">
-        <Metric icon={<Soup size={21} />} label="OLED Pakan" value={telemetry ? formatNumber(telemetry.foodG) : "—"}
-          unit={telemetry ? "g" : undefined} detail="Berat pakan di mangkuk" tone="violet" delay={0} oled />
+        <Metric icon={<Soup size={21} />} label="OLED Pakan" value={foodWeight === undefined ? "—" : formatNumber(foodWeight)}
+          unit={foodWeight === undefined ? undefined : "g"} detail={foodScale ? foodScaleDetails[foodScale] : "Berat pakan di mangkuk"}
+          tone="violet" delay={0} oled />
         <Metric icon={<Droplet size={21} />} label="OLED Air" value={waterReading === null ? "—" : formatNumber(waterReading)}
           unit={waterReading === null ? undefined : waterVolume === null ? "cm" : "mL"}
           detail={waterScale ? scaleDetails[waterScale] : waterReading === null ? "Menunggu pembacaan air"

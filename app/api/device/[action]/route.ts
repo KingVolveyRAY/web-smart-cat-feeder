@@ -18,7 +18,11 @@ function handle(request: Request, context: Context) {
     }
     const { action } = await context.params;
     if (action === "schedules" && request.method === "GET") {
-      return json({ timeZone: TIME_ZONE, schedules: await getSchedules(config) });
+      const schedules = await getSchedules(config);
+      // Keep bench firmware from executing short test movements on real schedules.
+      const canWeigh = new URL(request.url).searchParams.get("feed") === "weighed";
+      return json({ timeZone: TIME_ZONE, schedules: canWeigh ? schedules :
+        schedules.map((schedule) => ({ ...schedule, enabled: false })) });
     }
     if (request.method === "POST") {
       switch (action) {

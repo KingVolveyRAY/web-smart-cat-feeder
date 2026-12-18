@@ -129,7 +129,7 @@ npm run db:migrate
 
 1. Hubungkan repositori GitHub ke Vercel dengan preset **Next.js** dan Node.js 24.
 2. Di **Settings → Git**, pilih `main` sebagai **Production Branch**.
-3. Atur variabel mode live di **Environment Variables**, lalu migrasikan database target. Gunakan database terpisah untuk Preview dan Production.
+3. Atur variabel mode live di **Environment Variables**, lalu migrasikan database target. Vercel Production membuka dashboard Live. Gunakan database terpisah untuk Preview dan Production.
 
 Setelah pemeriksaan lulus, push perubahan ke `main` untuk memicu deployment Production. Jika [skema database](db/schema.sql) berubah, jalankan migrasi pada database tujuan sebelum merilis kode yang membutuhkan tabel baru.
 
@@ -154,9 +154,9 @@ Sinkronkan jam ESP32 melalui NTP. Waktu pengukuran memakai ISO 8601 dan jadwal h
 | --- | --- |
 | `POST /api/device/telemetry` | Kirim telemetri terbaru. Pengukuran yang lebih lama diabaikan. |
 | `POST /api/device/events` | Catat konsumsi, deteksi kamera, jadwal yang dieksekusi, atau kemacetan. ID event yang sama dicatat sekali. |
-| `GET /api/device/schedules` | Ambil `{ timeZone, schedules }` dengan ID, nama, jam `HH:mm`, porsi `grams`, dan `enabled`. Simpan jadwal di firmware. |
+| `GET /api/device/schedules?feed=weighed` | Ambil `{ timeZone, schedules }` dengan ID, nama, jam `HH:mm`, porsi `grams`, dan `enabled`. Parameter menandakan firmware mendukung penakaran berat. Permintaan sketch uji menerima jadwal dalam keadaan jeda. |
 | `POST /api/device/commands` | Ambil maksimal satu perintah dengan `id`, `kind`, `expiresAt`, dan `grams` atau `enabled`. Respons berbentuk `{ commands: [...] }`. |
-| `POST /api/device/ack` | Kirim `id` dan `status` dengan nilai `completed` atau `failed`. Sertakan berat aktual `dispensedG` untuk pengeluaran pakan yang selesai. |
+| `POST /api/device/ack` | Kirim `id` dan `status` dengan nilai `completed` atau `failed`. Sertakan berat aktual `dispensedG` untuk pengeluaran yang terukur, termasuk hasil sebagian. |
 
 ### Contoh telemetri
 
@@ -193,13 +193,14 @@ Nilai `auger` bisa `idle`, `feeding`, `reversing`, atau `jammed`. `rssi` bersifa
 
 - `cat_detected` dan `feeding_verified` menerima `confidence` (0–1) dan `snapshotJpeg` (JPEG base64 tanpa prefiks data URL, maksimal 192 KiB setelah dekode). `feeding_verified` juga bisa mencatat konsumsi terukur.
 - Untuk `scheduled_feed`, kirim `dispensedG`. Gunakan `jam` untuk mencatat kemacetan. Grafik menjumlahkan event `consumption` dan `feeding_verified`. Kirim setiap delta konsumsi hanya sekali meski kamera dan sensor sama-sama melaporkannya.
-- Perintah `feed` memakai target `grams` dari 10 hingga 100. Pada sketch uji, `pump` dengan `enabled: true` memulai satu kali isi manual dan `enabled: false` menghentikan pompa serta mode otomatis. Perintah `pump_auto` mengaktifkan isi otomatis pada perangkat yang melaporkan `autoAvailable: true`. Perintah berlaku selama dua menit dan dapat dikirim ulang sesudah 15 detik jika belum dikonfirmasi.
+- Perintah `feed` memakai target `grams` dari 10 hingga 100. Telemetri ESP32 mengirim `feedControl` dengan `armed: true` dan `scale: "ready"` saat penakaran siap. Perintah yang mengantre berlaku dua menit. Setelah ESP32 mengambil perintah pakan, batas konfirmasinya menjadi tiga menit. Jika konfirmasi belum sampai, perintah dapat dikirim ulang sesudah 15 detik dengan ID yang sama.
+- Perintah `pump` dengan `enabled: true` memulai isi manual. `enabled: false` menghentikan pompa dan mode otomatis. Perintah `pump_auto` mengaktifkan isi otomatis pada perangkat yang melaporkan `autoAvailable: true`.
 - Simpan ID perintah yang sudah mulai diproses secara persisten. Abaikan perintah kedaluwarsa dan kirim ulang konfirmasi untuk duplikat. Jalankan setiap jadwal sekali per ID per tanggal setempat.
-- Firmware menangani kalibrasi takaran, proteksi motor, batas isi mangkuk, dan interlock UV-C. Dashboard menampilkan status interlock tutup pakan, dan API tetap menerima kolom UV-C dari firmware.
+- Telemetri bisa menyertakan `lidClosed` jika perangkat memiliki sensor tutup. API juga menerima kolom UV-C dari firmware lama.
 
-### Sketch uji ESP32 DevKit
+### Sketch Live ESP32 DevKit
 
-Buka [`PawSenseUji.ino`](firmware/PawSenseUji/PawSenseUji.ino) di Arduino IDE. Pilih **ESP32 Dev Module**, instal **ArduinoJson 7**, **U8g2**, dan **HX711 by Rob Tillaart** (diuji dengan versi `0.7.0`). Isi `WIFI_SSID`, `WIFI_PASSWORD`, dan `DEVICE_TOKEN` sebelum upload.
+Buka folder [`PawSenseUji`](firmware/PawSenseUji/) di Arduino IDE. Simpan `FeedCycle.h` di folder yang sama dengan `PawSenseUji.ino`. Pilih **ESP32 Dev Module**, instal **ArduinoJson 7**, **U8g2**, dan **HX711 by Rob Tillaart** (diuji dengan versi `0.7.0`). Isi `WIFI_SSID`, `WIFI_PASSWORD`, dan `DEVICE_TOKEN` sebelum upload.
 
 #### Dua load cell dan dua HX711
 
@@ -238,14 +239,14 @@ Gunakan skema ini untuk pompa DC dua kabel dan MOSFET kanal-N yang bisa dikendal
 
 Posisikan batas minimum tangki di atas inlet pompa. Arahkan ujung keluaran selang di atas level air maksimum tangki dan mangkuk untuk mencegah sifon. Mode otomatis dimulai dalam keadaan mati setiap kali ESP32 dinyalakan.
 
-#### Jadwal motor
+#### Penakaran dan jadwal pakan
 
-Sketch memutar stepper 28BYJ melalui ULN2003 dengan 512 half-step per uji. Riwayat uji motor mencatat 0 g per putaran.
+1. Buka **Serial Monitor 115200** dengan **Newline**, kalibrasi timbangan pakan, lalu cek `STATUS`. Kirim `ARM` saat mekanisme siap. Saat ESP32 dinyalakan ulang, kirim `ARM` kembali untuk mengizinkan motor.
+2. Di dashboard, pilih **Beri pakan** atau atur jam dan target gram pada **Jadwal pakan**. Perangkat mengukur berat mangkuk sebelum mulai, lalu memutar stepper bertahap dan menimbang ulang di antara putaran. Kenaikan berat dicatat pada riwayat.
+3. Porsi boleh berhenti ketika berat kurang hingga 0,6 g dari target. Batas penakaran adalah 150 detik atau 10 putaran poros nominal. Motor juga berhenti saat timbangan kehilangan bacaan stabil atau pakan tidak bertambah. `DISARM` menghentikan motor dan pompa.
+4. Setiap ID jadwal dijalankan maksimal sekali per tanggal WIB. ESP32 menyinkronkan jadwal saat koneksi tersedia. Riwayat menampilkan gram terukur atau peringatan bila pemberian pakan terhenti.
 
-1. Buka **Serial Monitor 115200** dengan **Newline**. Tunggu `Jadwal tersinkron`, lalu kirim `STATUS` untuk melihat jam ESP32 dalam WIB.
-2. Di **Jadwal pakan**, buat atau aktifkan jadwal beberapa menit setelah jam WIB yang tampil. ESP32 mengambil daftar terbaru setiap 10 detik ketika tersambung.
-3. Kirim `ARM` saat motor siap diuji. Pada menit yang dijadwalkan, Serial Monitor menampilkan `mulai uji stepper`. Setelah putaran selesai, `Konfirmasi jadwal HTTP 200` menandakan riwayat diterima dashboard.
-4. Kirim `DISARM` saat pengujian selesai. Setiap ID jadwal dijalankan maksimal sekali per tanggal WIB. Untuk mengulang uji pada hari yang sama, buat jadwal baru.
+Untuk memeriksa poros secara lokal, jalankan `ARM` lalu `TEST MOTOR` dengan jalur pakan kosong. Uji mengirim 4.096 half-step, sekitar satu putaran poros 28BYJ-48 dalam 12 detik.
 
 ### Cek telemetri pada ESP32
 

@@ -13,6 +13,7 @@
 #include <string.h>
 #include <sys/time.h>
 #include <time.h>
+#include "FeedCycle.h"
 
 #if defined(CONFIG_MBEDTLS_CERTIFICATE_BUNDLE) && CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
 #include <esp_crt_bundle.h>
@@ -34,8 +35,6 @@ constexpr uint8_t FOOD_SDA = 21, FOOD_SCL = 17;
 constexpr uint8_t WATER_SDA = 16, WATER_SCL = 4;
 constexpr uint8_t MOTOR_PINS[] = {13, 12, 14, 27};
 constexpr uint8_t HALF_STEPS[] = {1, 3, 2, 6, 4, 12, 8, 9};
-constexpr uint16_t TEST_STEPS = 512;
-constexpr uint32_t STEP_DELAY_MS = 3;
 constexpr uint32_t SAMPLE_INTERVAL_MS = 500;
 constexpr uint32_t SAMPLE_MAX_AGE_MS = 2000;
 constexpr uint32_t PUMP_MANUAL_MS = 3000;
@@ -49,6 +48,7 @@ constexpr uint32_t API_RETRY_MIN_MS = 1500;
 constexpr uint32_t API_RETRY_MAX_MS = 6000;
 constexpr uint32_t SCHEDULE_SYNC_MS = 10000;
 constexpr uint8_t MAX_SCHEDULES = 24;
+constexpr uint8_t MIN_PORTION_G = 10, MAX_PORTION_G = 100;
 constexpr time_t WIB_OFFSET_SECONDS = 7 * 3600;
 
 U8G2_SSD1306_128X64_NONAME_F_SW_I2C foodDisplay(U8G2_R0, FOOD_SCL, FOOD_SDA, U8X8_PIN_NONE);
@@ -103,6 +103,7 @@ struct BowlScale {
   HX711 sensor;
   Calibration cal;
   float raw = NAN;
+  float latest = NAN;
   uint32_t sampledAt = 0;
 
   bool fresh() const {
@@ -113,12 +114,15 @@ struct BowlScale {
     return isfinite(cal.zero) && isfinite(cal.countsPerGram) && fabsf(cal.countsPerGram) >= 1.0f;
   }
 
-  float grams() const {
+  float gramsFrom(float reading) const {
     if (!fresh() || !calibrated()) return NAN;
-    const float net = (raw - cal.zero) / cal.countsPerGram;
+    const float net = (reading - cal.zero) / cal.countsPerGram;
     if (!isfinite(net) || net < -5.0f || net > MAX_SCALE_G) return NAN;
     return fmaxf(0.0f, net);
   }
+
+  float grams() const { return gramsFrom(raw); }
+  float instantGrams() const { return gramsFrom(latest); }
 
   void sample() {
     if (!sensor.is_ready()) return;
@@ -129,19 +133,24 @@ struct BowlScale {
       return;
     }
     raw = fresh() ? raw + (value - raw) * 0.28f : value;
+    latest = value;
     sampledAt = millis();
   }
 } foodScale, waterScale;
 
 enum class Result : uint8_t { Empty, Pending, Completed, Failed, PumpCompleted };
-struct CommandReceipt {
+struct LegacyReceipt {
   char id[37] = {};
   Result result = Result::Empty;
+};
+struct CommandReceipt : LegacyReceipt {
+  float dispensedG = NAN;
 } receipt;
 
 struct FeedSchedule {
   char id[37];
   uint16_t minute;
+  uint8_t grams;
 };
 
 struct SchedulePlan {
@@ -149,12 +158,21 @@ struct SchedulePlan {
   FeedSchedule entries[MAX_SCHEDULES] = {};
 } schedulePlan;
 
-enum class ScheduledResult : uint8_t { Attempted, Completed, Reported };
-struct ScheduledRun {
+enum class ScheduledResult : uint8_t { Attempted, Completed, Reported, Failed };
+struct LegacyScheduledRun {
   char scheduleId[37];
   char eventId[37];
   time_t at;
   ScheduledResult result;
+};
+struct LegacyScheduleLog {
+  int date;
+  uint8_t count;
+  LegacyScheduledRun runs[MAX_SCHEDULES];
+};
+
+struct ScheduledRun : LegacyScheduledRun {
+  float dispensedG = NAN;
 };
 
 struct ScheduleLog {
@@ -178,6 +196,11 @@ bool armed = false;
 bool motorRunning = false;
 bool localMotorRequested = false;
 uint8_t stepIndex = 0;
+enum class FeedSource : uint8_t { None, MotorTest, Command, Schedule };
+FeedCycle feedCycle;
+FeedSource feedSource = FeedSource::None;
+FeedFault lastFeedFault = FeedFault::None;
+uint8_t activeScheduleIndex = 0;
 uint32_t lastDisplay = 0;
 uint32_t lastWifiAttempt = 0, lastScheduleSync = 0, lastScheduleReport = 0;
 uint32_t lastTelemetry = 0, lastTelemetryOk = 0, lastCommandPoll = 0, lastAck = 0;
@@ -301,6 +324,24 @@ const char *waterScaleStatus(float ml) {
   return waterScale.calibrated() ? "range" : "uncalibrated";
 }
 
+const char *foodScaleStatus(float grams) {
+  if (isfinite(grams)) return "ready";
+  if (!foodScale.fresh()) return "offline";
+  return foodScale.calibrated() ? "range" : "uncalibrated";
+}
+
+const char *feedFaultName(FeedFault fault) {
+  switch (fault) {
+    case FeedFault::Disarmed: return "disarmed";
+    case FeedFault::Scale: return "scale";
+    case FeedFault::BowlMoved: return "bowl_moved";
+    case FeedFault::NoFlow: return "no_flow";
+    case FeedFault::Limit: return "limit";
+    case FeedFault::None: return "none";
+  }
+  return "none";
+}
+
 void drawDisplays() {
   char line[24];
   foodDisplay.clearBuffer();
@@ -314,7 +355,8 @@ void drawDisplays() {
   } else {
     foodDisplay.drawStr(0, 28, foodScale.calibrated() ? "Periksa beban" : "TARE/CAL FOOD");
   }
-  foodDisplay.drawStr(0, 43, motorRunning ? "MOTOR BERPUTAR" : armed ? "MOTOR SIAP" : "MOTOR DISARM");
+  foodDisplay.drawStr(0, 43, motorRunning ? "MOTOR BERPUTAR" : feedCycle.active() ? "CEK BERAT" :
+                     !armed ? "MOTOR DISARM" : isfinite(grams) ? "SIAP BERI PAKAN" : "CEK TIMBANGAN");
   foodDisplay.drawStr(0, 59, apiReady ? "API PawSense siap" : WiFi.isConnected() ? "WiFi tersambung" : "WiFi offline");
   foodDisplay.sendBuffer();
 
@@ -452,6 +494,9 @@ void readSerial() {
                     apiReady ? "siap" : "menunggu", water.distance(now), water.percent(now),
                     motorRunning ? "berputar" : armed ? "siap" : "disarm");
       Serial.printf("HX711=%s pakan=%.1f g\n", foodScale.fresh() ? "terbaca" : "menunggu", foodScale.grams());
+      Serial.printf("Pakan live=%s | takaran terakhir=%.1f g | keadaan=%s\n",
+                    armed && isfinite(foodScale.grams()) ? "siap" : "menunggu",
+                    feedCycle.measuredG, feedCycle.active() ? "berjalan" : feedFaultName(lastFeedFault));
       const float ml = waterScale.grams();
       Serial.printf("HX711 WATER=%s mangkuk=%.1f mL\n", waterScaleStatus(ml), ml);
       Serial.printf("Pompa=%s mode=%s pelampung=%s gangguan=%s\n", pump.on ? "aktif" : "berhenti",
@@ -478,11 +523,12 @@ void readSerial() {
     } else if (serialLine == "PUMP OFF") {
       setPumpMode(PumpMode::Off);
       Serial.println("Pompa berhenti.");
-    } else if (motorRunning) {
-      Serial.println("Tunggu uji motor selesai.");
+    } else if (feedCycle.active()) {
+      Serial.println("Tunggu proses motor selesai atau ketik DISARM.");
     } else if (serialLine == "ARM") {
       armed = prefsReady;
-      Serial.println(armed ? "Motor siap untuk uji." : "Penyimpanan tidak siap. Motor tetap nonaktif.");
+      Serial.println(armed ? "Motor diizinkan. Porsi live memakai timbangan pakan terkalibrasi." :
+                     "Penyimpanan tidak siap. Motor tetap nonaktif.");
     } else if (serialLine == "TEST MOTOR") {
       localMotorRequested = armed;
       if (!armed) Serial.println("Ketik ARM untuk mengizinkan uji motor.");
@@ -518,25 +564,11 @@ void readSerial() {
   }
 }
 
-bool runTestMotor() {
-  Serial.println("Motor mulai uji 512 half-step.");
-  motorRunning = true;
-  drawDisplays();
-  uint16_t steps = 0;
-  for (; steps < TEST_STEPS; ++steps) {
-    readSerial();
-    if (!armed) break;
-    stepIndex = (stepIndex + 1) % sizeof(HALF_STEPS);
-    for (size_t pin = 0; pin < sizeof(MOTOR_PINS); ++pin) {
-      digitalWrite(MOTOR_PINS[pin], (HALF_STEPS[stepIndex] >> pin) & 1);
-    }
-    delay(STEP_DELAY_MS);
-  }
-  for (uint8_t pin : MOTOR_PINS) digitalWrite(pin, LOW);
-  motorRunning = false;
-  drawDisplays();
-  Serial.println(steps == TEST_STEPS ? "Motor selesai uji." : "Motor dihentikan.");
-  return steps == TEST_STEPS;
+void beginFeeding(FeedSource source, uint8_t grams) {
+  feedSource = source;
+  lastFeedFault = FeedFault::None;
+  feedCycle.start(grams, millis());
+  Serial.printf("Pakan live | target %u g | menunggu timbangan stabil.\n", static_cast<unsigned>(grams));
 }
 
 esp_err_t readHttp(esp_http_client_event_t *event) {
@@ -652,8 +684,11 @@ void sendTelemetry(const TankState &water, const PumpState &pump) {
   control["mode"] = pumpModeName(pump.mode);
   control["autoAvailable"] = waterTaskReady && BOWL_FLOAT_CONNECTED;
   if (pump.fault != PumpFault::None) control["fault"] = pumpFaultName(pump.fault);
-  doc["lidClosed"] = false;
-  doc["auger"] = "idle";
+  JsonObject feed = doc["feedControl"].to<JsonObject>();
+  feed["armed"] = armed;
+  feed["scale"] = foodScaleStatus(grams);
+  if (lastFeedFault != FeedFault::None) feed["fault"] = feedFaultName(lastFeedFault);
+  doc["auger"] = feedCycle.active() ? "feeding" : "idle";
   const int32_t rssi = WiFi.RSSI();
   if (rssi >= -120 && rssi <= 0) doc["rssi"] = rssi;
   const int status = requestApi("/api/device/telemetry", HTTP_METHOD_POST, &doc);
@@ -663,7 +698,7 @@ void sendTelemetry(const TankState &water, const PumpState &pump) {
 }
 
 bool saveReceipt() {
-  return prefsReady && prefs.putBytes("receipt", &receipt, sizeof(receipt)) == sizeof(receipt);
+  return prefsReady && prefs.putBytes("feed-receipt", &receipt, sizeof(receipt)) == sizeof(receipt);
 }
 
 bool commandIsCurrent(const char *expiry) {
@@ -697,9 +732,10 @@ void pollCommand() {
 
   strlcpy(receipt.id, id, sizeof(receipt.id));
   receipt.result = Result::Failed;
+  receipt.dispensedG = NAN;
   const char *kind = command["kind"] | "";
   const int grams = command["grams"] | 0;
-  const bool feed = armed && strcmp(kind, "feed") == 0 && grams >= 10 && grams <= 100;
+  const bool feed = armed && strcmp(kind, "feed") == 0 && grams >= MIN_PORTION_G && grams <= MAX_PORTION_G;
   const bool pump = strcmp(kind, "pump") == 0 && command["enabled"].is<bool>();
   const bool automatic = strcmp(kind, "pump_auto") == 0;
   if ((feed || pump || automatic) && commandIsCurrent(command["expiresAt"] | "")) {
@@ -707,7 +743,8 @@ void pollCommand() {
     receipt.result = Result::Pending;
     if (stop || saveReceipt()) {
       if (feed) {
-        receipt.result = runTestMotor() ? Result::Completed : Result::Failed;
+        beginFeeding(FeedSource::Command, grams);
+        return;
       } else {
         const PumpMode mode = stop ? PumpMode::Off : automatic ? PumpMode::Auto : PumpMode::Manual;
         receipt.result = setPumpMode(mode) ? Result::PumpCompleted : Result::Failed;
@@ -730,7 +767,7 @@ void sendAck() {
   JsonDocument doc;
   doc["id"] = receipt.id;
   doc["status"] = completed ? "completed" : "failed";
-  if (feedCompleted) doc["dispensedG"] = 0;
+  if (isfinite(receipt.dispensedG)) doc["dispensedG"] = receipt.dispensedG;
   const int status = requestApi("/api/device/ack", HTTP_METHOD_POST, &doc);
   Serial.printf("Konfirmasi perintah %s | HTTP %d\n", completed ? "completed" : "failed", status);
   if (status == 200 || status == 409) ackPending = false;
@@ -745,14 +782,17 @@ bool readSchedulePlan(const String &response, SchedulePlan &plan) {
     if (!(entry["enabled"] | false)) continue;
     const char *id = entry["id"] | "";
     const char *hhmm = entry["time"] | "";
+    const int grams = entry["grams"] | 0;
     int hour = 0, minute = 0;
     if (plan.count == MAX_SCHEDULES || strlen(id) != 36 || strlen(hhmm) != 5 ||
-        sscanf(hhmm, "%2d:%2d", &hour, &minute) != 2 || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+        sscanf(hhmm, "%2d:%2d", &hour, &minute) != 2 || hour < 0 || hour > 23 || minute < 0 || minute > 59 ||
+        grams < MIN_PORTION_G || grams > MAX_PORTION_G) {
       return false;
     }
     FeedSchedule &schedule = plan.entries[plan.count++];
     strlcpy(schedule.id, id, sizeof(schedule.id));
     schedule.minute = hour * 60 + minute;
+    schedule.grams = grams;
   }
   return true;
 }
@@ -760,8 +800,8 @@ bool readSchedulePlan(const String &response, SchedulePlan &plan) {
 void syncSchedules() {
   String response;
   const bool wasReady = scheduleReady;
-  const int status = requestApi("/api/device/schedules", HTTP_METHOD_GET, nullptr, &response);
-  if (!wasReady || status != 200) Serial.printf("Tes koneksi PawSense: HTTP %d\n", status);
+  const int status = requestApi("/api/device/schedules?feed=weighed", HTTP_METHOD_GET, nullptr, &response);
+  if (!wasReady || status != 200) Serial.printf("Sinkron jadwal PawSense: HTTP %d\n", status);
   if (status != 200) {
     scheduleReady = false;
     return;
@@ -775,6 +815,7 @@ void syncSchedules() {
   bool changed = !wasReady || incoming.count != schedulePlan.count;
   for (uint8_t i = 0; i < incoming.count && !changed; ++i) {
     changed = incoming.entries[i].minute != schedulePlan.entries[i].minute ||
+      incoming.entries[i].grams != schedulePlan.entries[i].grams ||
       strcmp(incoming.entries[i].id, schedulePlan.entries[i].id) != 0;
   }
   schedulePlan = incoming;
@@ -782,12 +823,13 @@ void syncSchedules() {
 }
 
 bool saveScheduleLog() {
-  return prefsReady && prefs.putBytes("schedule-log", &scheduleLog, sizeof(scheduleLog)) == sizeof(scheduleLog);
+  return prefsReady && prefs.putBytes("feed-log", &scheduleLog, sizeof(scheduleLog)) == sizeof(scheduleLog);
 }
 
 ScheduledRun *pendingScheduledEvent() {
   for (uint8_t i = 0; i < scheduleLog.count; ++i) {
-    if (scheduleLog.runs[i].result == ScheduledResult::Completed) return &scheduleLog.runs[i];
+    ScheduledRun &run = scheduleLog.runs[i];
+    if (run.result == ScheduledResult::Completed || run.result == ScheduledResult::Failed) return &run;
   }
   return nullptr;
 }
@@ -802,7 +844,7 @@ void makeEventId(char id[37]) {
            bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]);
 }
 
-void runScheduledTest() {
+void runScheduledFeed() {
   if (!armed || !scheduleReady || !schedulePlan.count) return;
   const time_t now = time(nullptr);
   const tm local = wibTime(now);
@@ -827,17 +869,16 @@ void runScheduledTest() {
     makeEventId(run.eventId);
     run.at = now;
     run.result = ScheduledResult::Attempted;
+    run.dispensedG = NAN;
     if (!saveScheduleLog()) {
       --scheduleLog.count;
       armed = false;
       Serial.println("Catatan jadwal gagal disimpan. Motor DISARM.");
       return;
     }
-    Serial.printf("Jadwal %02d:%02d WIB | mulai uji stepper.\n", local.tm_hour, local.tm_min);
-    if (runTestMotor()) {
-      run.result = ScheduledResult::Completed;
-      if (!saveScheduleLog()) Serial.println("Konfirmasi jadwal tersimpan hingga restart.");
-    }
+    Serial.printf("Jadwal %02d:%02d WIB | %u g.\n", local.tm_hour, local.tm_min, static_cast<unsigned>(schedule.grams));
+    activeScheduleIndex = scheduleLog.count - 1;
+    beginFeeding(FeedSource::Schedule, schedule.grams);
     return;
   }
 }
@@ -849,9 +890,9 @@ bool reportScheduledEvent() {
   formatUtc(run->at, timestamp);
   JsonDocument doc;
   doc["id"] = run->eventId;
-  doc["kind"] = "scheduled_feed";
+  doc["kind"] = run->result == ScheduledResult::Completed ? "scheduled_feed" : "jam";
   doc["observedAt"] = timestamp;
-  doc["dispensedG"] = 0;
+  if (isfinite(run->dispensedG)) doc["dispensedG"] = run->dispensedG;
   const int status = requestApi("/api/device/events", HTTP_METHOD_POST, &doc);
   lastScheduleReport = millis();
   Serial.printf("Konfirmasi jadwal HTTP %d\n", status);
@@ -860,6 +901,46 @@ bool reportScheduledEvent() {
     saveScheduleLog();
   }
   return true;
+}
+
+void serviceDispenser() {
+  if (feedSource == FeedSource::None) return;
+  if (feedCycle.tick(millis(), armed, foodScale.instantGrams(), foodScale.sampledAt)) {
+    motorRunning = true;
+    stepIndex = (stepIndex + 1) % sizeof(HALF_STEPS);
+    for (size_t pin = 0; pin < sizeof(MOTOR_PINS); ++pin) {
+      digitalWrite(MOTOR_PINS[pin], (HALF_STEPS[stepIndex] >> pin) & 1);
+    }
+  }
+  if (!feedCycle.turning() && motorRunning) {
+    for (uint8_t pin : MOTOR_PINS) digitalWrite(pin, LOW);
+    motorRunning = false;
+  }
+  if (!feedCycle.done()) return;
+  const bool success = feedCycle.succeeded();
+  if (feedSource == FeedSource::MotorTest) {
+    Serial.printf("Uji motor %s | %lu half-step.\n", success ? "selesai" : "berhenti",
+                  static_cast<unsigned long>(feedCycle.steps));
+  } else {
+    lastFeedFault = feedCycle.fault;
+    Serial.printf("Pakan %s | %.1f g terukur | %lu half-step | %s.\n",
+                  success ? "selesai" : "berhenti", feedCycle.measuredG,
+                  static_cast<unsigned long>(feedCycle.steps), feedFaultName(lastFeedFault));
+    if (feedSource == FeedSource::Command) {
+      receipt.result = success ? Result::Completed : Result::Failed;
+      receipt.dispensedG = feedCycle.measuredG;
+      ackPending = true;
+      if (!saveReceipt()) Serial.println("Konfirmasi perintah tersimpan hingga restart.");
+    } else {
+      ScheduledRun &run = scheduleLog.runs[activeScheduleIndex];
+      run.result = success ? ScheduledResult::Completed : ScheduledResult::Failed;
+      run.dispensedG = feedCycle.measuredG;
+      if (!saveScheduleLog()) Serial.println("Konfirmasi jadwal tersimpan hingga restart.");
+    }
+  }
+  feedSource = FeedSource::None;
+  lastTelemetry = 0;
+  drawDisplays();
 }
 
 void connectWifiFromScan() {
@@ -897,7 +978,7 @@ void serviceNetwork() {
     apiRetryDelay = 0;
     lastScheduleSync = 0;
     lastTelemetry = 0;
-    if (WIFI_SSID[0] && millis() - lastWifiAttempt >= WIFI_RETRY_MS) {
+    if (!feedCycle.active() && WIFI_SSID[0] && millis() - lastWifiAttempt >= WIFI_RETRY_MS) {
       WiFi.disconnect(false, false);
       connectWifiFromScan();
     }
@@ -911,7 +992,6 @@ void serviceNetwork() {
   if (!clockReady() || strlen(DEVICE_TOKEN) < 24) return;
 
   const bool scheduleDue = !lastScheduleSync || millis() - lastScheduleSync >= SCHEDULE_SYNC_MS;
-  if (!scheduleDue) runScheduledTest();
   const uint32_t now = millis();
   if (now - lastApiFailure < apiRetryDelay) return;
 
@@ -923,6 +1003,7 @@ void serviceNetwork() {
     lastTelemetry = millis();
     return;
   }
+  if (feedCycle.active()) return;
   if (scheduleDue) {
     syncSchedules();
     lastScheduleSync = millis();
@@ -936,6 +1017,10 @@ void serviceNetwork() {
     return;
   }
   if (reportScheduledEvent()) return;
+  if (!ackPending) {
+    runScheduledFeed();
+    if (feedCycle.active()) return;
+  }
   if (!ackPending && now - lastCommandPoll >= 3000) {
     pollCommand();
     lastCommandPoll = millis();
@@ -964,22 +1049,37 @@ void setup() {
     }
     if (prefs.getBytesLength("food-cal") == sizeof(Calibration)) prefs.getBytes("food-cal", &foodScale.cal, sizeof(Calibration));
     if (prefs.getBytesLength("water-cal") == sizeof(Calibration)) prefs.getBytes("water-cal", &waterScale.cal, sizeof(Calibration));
-    if (prefs.getBytesLength("schedule-log") == sizeof(scheduleLog)) {
-      prefs.getBytes("schedule-log", &scheduleLog, sizeof(scheduleLog));
-      if (scheduleLog.count > MAX_SCHEDULES) scheduleLog = {};
-      for (uint8_t i = 0; i < scheduleLog.count; ++i) {
-        scheduleLog.runs[i].scheduleId[36] = '\0';
-        scheduleLog.runs[i].eventId[36] = '\0';
+    if (prefs.getBytesLength("feed-log") == sizeof(scheduleLog)) {
+      prefs.getBytes("feed-log", &scheduleLog, sizeof(scheduleLog));
+    } else if (prefs.getBytesLength("schedule-log") == sizeof(LegacyScheduleLog)) {
+      LegacyScheduleLog legacy{};
+      prefs.getBytes("schedule-log", &legacy, sizeof(legacy));
+      if (legacy.count <= MAX_SCHEDULES) {
+        scheduleLog.date = legacy.date;
+        scheduleLog.count = legacy.count;
+        for (uint8_t i = 0; i < legacy.count; ++i) {
+          static_cast<LegacyScheduledRun &>(scheduleLog.runs[i]) = legacy.runs[i];
+          // Preserve the prior reporting ID without replaying the actuator.
+          scheduleLog.runs[i].dispensedG = 0.0f;
+        }
       }
     }
-    if (prefs.getBytesLength("receipt") == sizeof(receipt)) {
-      prefs.getBytes("receipt", &receipt, sizeof(receipt));
-      receipt.id[36] = '\0';
-      ackPending = strlen(receipt.id) == 36;
-      if (receipt.result == Result::Pending) {
-        receipt.result = Result::Failed;
-        saveReceipt();
-      }
+    if (scheduleLog.count > MAX_SCHEDULES) scheduleLog = {};
+    for (uint8_t i = 0; i < scheduleLog.count; ++i) {
+      scheduleLog.runs[i].scheduleId[36] = '\0';
+      scheduleLog.runs[i].eventId[36] = '\0';
+    }
+    if (prefs.getBytesLength("feed-receipt") == sizeof(receipt)) {
+      prefs.getBytes("feed-receipt", &receipt, sizeof(receipt));
+    } else if (prefs.getBytesLength("receipt") == sizeof(LegacyReceipt)) {
+      prefs.getBytes("receipt", static_cast<LegacyReceipt *>(&receipt), sizeof(LegacyReceipt));
+      if (receipt.result == Result::Completed) receipt.dispensedG = 0.0f;
+    }
+    receipt.id[36] = '\0';
+    ackPending = strlen(receipt.id) == 36;
+    if (receipt.result == Result::Pending) {
+      receipt.result = Result::Failed;
+      saveReceipt();
     }
   }
 
@@ -993,9 +1093,9 @@ void setup() {
   if (!waterTaskReady) Serial.println("Tugas pengawasan air gagal dimulai. Pompa dinonaktifkan.");
   drawDisplays();
 
-  Serial.printf("PawSense uji | HX711 pakan + air | pompa air | chip %s | ketik STATUS.\n",
+  Serial.printf("PawSense Live | porsi HX711 pakan + air | pompa air | chip %s | ketik STATUS.\n",
                 ESP.getChipModel());
-  if (strlen(DEVICE_TOKEN) < 24) Serial.println("Isi DEVICE_TOKEN untuk tes API PawSense.");
+  if (strlen(DEVICE_TOKEN) < 24) Serial.println("Isi DEVICE_TOKEN untuk API PawSense.");
   if (!WIFI_SSID[0]) {
     Serial.println("Isi WIFI_SSID dan WIFI_PASSWORD untuk jaringan 2,4 GHz.");
     return;
@@ -1017,17 +1117,26 @@ void setup() {
 }
 
 void loop() {
+  readSerial();
+  if (localMotorRequested) {
+    localMotorRequested = false;
+    if (armed) {
+      Serial.println("Uji motor lokal | 4096 half-step, sekitar satu putaran poros.");
+      feedSource = FeedSource::MotorTest;
+      feedCycle.startMotorTest(millis());
+    }
+  }
+  serviceDispenser();
+  if (feedCycle.turning()) {
+    delay(1);
+    return;
+  }
   foodScale.sample();
   waterScale.sample();
   if (millis() - lastDisplay >= SAMPLE_INTERVAL_MS) {
     if (!waterTaskReady) readTank();
     drawDisplays();
     lastDisplay = millis();
-  }
-  readSerial();
-  if (localMotorRequested) {
-    localMotorRequested = false;
-    if (armed) runTestMotor();
   }
   serviceNetwork();
   delay(5);

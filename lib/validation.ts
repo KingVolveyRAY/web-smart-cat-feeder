@@ -10,6 +10,7 @@ const grams = z.number().int().min(PORTION_MIN).max(PORTION_MAX);
 const foodG = z.number().min(0).max(5000);
 const waterMl = z.number().min(0).max(10_000);
 const lampState = z.enum(["off", "active", "fault"]);
+const scaleStatus = z.enum(["ready", "offline", "uncalibrated", "range"]);
 const imageSize = 192 * 1024;
 
 export const telemetrySchema = z.strictObject({
@@ -27,9 +28,14 @@ export const telemetrySchema = z.strictObject({
   // Accept legacy telemetry without requiring obsolete hardware.
   uvFood: lampState.optional(),
   uvWater: lampState.optional(),
-  waterScale: z.enum(["ready", "offline", "uncalibrated", "range"]).optional(),
-  lidClosed: z.boolean(),
+  waterScale: scaleStatus.optional(),
+  lidClosed: z.boolean().optional(),
   auger: z.enum(["idle", "feeding", "reversing", "jammed"]),
+  feedControl: z.strictObject({
+    armed: z.boolean(),
+    scale: scaleStatus,
+    fault: z.enum(["disarmed", "scale", "bowl_moved", "no_flow", "limit"]).optional(),
+  }).optional(),
   rssi: z.number().int().min(-120).max(0).optional(),
 }).refine((sample) => sample.waterScale === undefined ||
   (sample.waterScale === "ready") === (sample.waterMl !== null), {

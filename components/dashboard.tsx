@@ -6,7 +6,7 @@ import { webApi } from "@/lib/dashboard-client";
 import { emptyDashboard } from "@/lib/demo";
 import type { MealDraft } from "@/lib/meals";
 import {
-  deviceIsOnline, PORTION_MAX, PORTION_MIN, type Activity, type DashboardData, type DeviceCommand,
+  deviceIsOnline, feedUnavailable, PORTION_MAX, PORTION_MIN, type Activity, type DashboardData, type DeviceCommand,
   type PumpCommand, type Schedule, type ScheduleInput,
 } from "@/lib/model";
 import { AppetitePanel } from "./appetite";
@@ -116,6 +116,7 @@ export function Dashboard({ initial, renderedAt }: { initial: DashboardData; ren
   }, [notice]);
 
   const online = demo || deviceIsOnline(data.telemetry, now);
+  const feedBlock = demo ? "" : feedUnavailable(data.telemetry, online);
   const canRecordMeal = demo || authorized;
   const legacyPump = !demo && data.telemetry !== null && !data.telemetry.pumpControl;
   const pumpPending = data.activities.some(({ kind, status }) =>
@@ -162,6 +163,7 @@ export function Dashboard({ initial, renderedAt }: { initial: DashboardData; ren
       throw new Error("Porsi harus antara 10 dan 100 gram.");
     }
     if (!demo) {
+      if (command.kind === "feed" && feedBlock) throw new Error(feedBlock);
       const payload = JSON.stringify(command);
       if (commandAttempt.current?.payload !== payload) commandAttempt.current = { payload, id: crypto.randomUUID() };
       await apiAction("/commands", "POST", { id: commandAttempt.current.id, ...command });
@@ -252,7 +254,7 @@ export function Dashboard({ initial, renderedAt }: { initial: DashboardData; ren
         {notice.error ? <Info size={19} /> : <CheckCircle2 size={19} />}<span>{notice.text}</span>
         <button type="button" className="icon-button small" aria-label="Tutup pesan" onClick={() => setNotice(null)}><X size={16} /></button>
       </div>}
-      {modal?.kind === "feed" && <FeedDialog demo={demo} online={online} onClose={close} error={error} busy={busy}
+      {modal?.kind === "feed" && <FeedDialog demo={demo} blocked={feedBlock} onClose={close} error={error} busy={busy}
         onSubmit={(grams) => void run(() => sendCommand({ kind: "feed", grams }), demo ? "Simulasi pakan selesai." : "Perintah pakan masuk antrean.")} />}
       {modal?.kind === "pump" && legacyPump && <PumpDialog online={online} pumpOn={data.telemetry?.pumpOn ?? false}
         onClose={close} error={error} busy={busy} onSubmit={(command) => submitPump(command, true)} />}

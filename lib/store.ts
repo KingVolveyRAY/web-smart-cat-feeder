@@ -199,7 +199,10 @@ async function issueCommand(client: PoolClient, config: LiveConfig, id: string, 
      WHERE EXISTS (
        SELECT 1 FROM pawsense_telemetry t WHERE t.device_id=$2
        AND t.observed_at > now() - $4::integer * interval '1 millisecond'
-       AND ($3::jsonb ->> 'kind' <> 'feed' OR t.data ->> 'auger' = 'idle')
+       AND ($3::jsonb ->> 'kind' <> 'feed' OR (
+         t.data ->> 'auger' = 'idle' AND t.data #>> '{feedControl,armed}' = 'true'
+         AND t.data #>> '{feedControl,scale}' = 'ready'
+       ))
        AND ($3::jsonb ->> 'kind' <> 'pump_auto' OR t.data #>> '{pumpControl,autoAvailable}' = 'true')
      ) AND NOT EXISTS (
        SELECT 1 FROM pawsense_commands WHERE device_id=$2
@@ -208,7 +211,9 @@ async function issueCommand(client: PoolClient, config: LiveConfig, id: string, 
     [id, config.deviceId, command, TELEMETRY_MAX_AGE],
   );
   if (!result.rowCount) {
-    throw new ApiError(409, "Perangkat offline, motor belum siap, atau masih ada perintah dalam antrean.");
+    throw new ApiError(409, command.kind === "feed"
+      ? "Pemberian pakan menunggu ESP32 Live, timbangan terkalibrasi, ARM, dan antrean yang kosong."
+      : "Perangkat offline, motor belum siap, atau masih ada perintah dalam antrean.");
   }
 }
 
@@ -235,7 +240,9 @@ export async function claimCommands(config: LiveConfig) {
        AND (status='queued' OR (status='sent' AND lease_until <= now()))
        ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED
      )
-     UPDATE pawsense_commands c SET status='sent', lease_until=now() + interval '15 seconds'
+     UPDATE pawsense_commands c SET status='sent', lease_until=now() + interval '15 seconds',
+       expires_at=CASE WHEN c.status='queued' AND c.payload ->> 'kind'='feed'
+         THEN now() + interval '3 minutes' ELSE c.expires_at END
      FROM next_command n WHERE c.id=n.id RETURNING c.id, c.payload, c.expires_at`,
     [config.deviceId],
   );

@@ -100,7 +100,7 @@ async function pushSchedules() {
   if (!ready || syncingSchedule) return;
   syncingSchedule = true;
   try {
-    const payload = JSON.stringify(await api("schedules", "GET"));
+    const payload = JSON.stringify(await api("schedules?feed=weighed", "GET"));
     if (payload === lastSchedule) return;
     await client.publishAsync(prefix + "schedules", payload, { qos: 1, retain: true });
     lastSchedule = payload;
