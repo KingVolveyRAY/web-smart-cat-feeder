@@ -852,7 +852,7 @@ void runScheduledFeed() {
   if (date < scheduleLog.date) return;
   if (date != scheduleLog.date) {
     if (pendingScheduledEvent()) return;
-    scheduleLog = {};
+    scheduleLog = ScheduleLog();
     scheduleLog.date = date;
   }
   if (scheduleLog.count >= MAX_SCHEDULES) return;
@@ -1064,7 +1064,7 @@ void setup() {
         }
       }
     }
-    if (scheduleLog.count > MAX_SCHEDULES) scheduleLog = {};
+    if (scheduleLog.count > MAX_SCHEDULES) scheduleLog = ScheduleLog();
     for (uint8_t i = 0; i < scheduleLog.count; ++i) {
       scheduleLog.runs[i].scheduleId[36] = '\0';
       scheduleLog.runs[i].eventId[36] = '\0';
