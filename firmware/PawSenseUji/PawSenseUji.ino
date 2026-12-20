@@ -34,7 +34,7 @@ constexpr uint8_t WATER_DT = 33, WATER_SCK = 26;
 constexpr uint8_t FOOD_SDA = 21, FOOD_SCL = 17;
 constexpr uint8_t WATER_SDA = 16, WATER_SCL = 4;
 constexpr uint8_t MOTOR_PINS[] = {13, 12, 14, 27};
-constexpr uint8_t HALF_STEPS[] = {1, 3, 2, 6, 4, 12, 8, 9};
+constexpr uint8_t FULL_STEP_PHASES[] = {0b0011, 0b0110, 0b1100, 0b1001};
 constexpr uint32_t SAMPLE_INTERVAL_MS = 500;
 constexpr uint32_t SAMPLE_MAX_AGE_MS = 2000;
 constexpr uint32_t PUMP_MANUAL_MS = 3000;
@@ -91,51 +91,91 @@ struct PumpState {
 } waterPump;
 
 portMUX_TYPE waterMux = portMUX_INITIALIZER_UNLOCKED;
-bool waterTaskReady = false;
+portMUX_TYPE scaleMux = portMUX_INITIALIZER_UNLOCKED;
+bool sensorTaskReady = false;
 
 struct Calibration {
   float zero = NAN;
   float countsPerGram = 0;
 };
 
-// Independent filters and NVS records. Preserve the original two-float food-cal layout.
-struct BowlScale {
-  HX711 sensor;
-  Calibration cal;
+struct ScaleReading {
   float raw = NAN;
   float latest = NAN;
   uint32_t sampledAt = 0;
 
-  bool fresh() const {
-    return isfinite(raw) && millis() - sampledAt <= SAMPLE_MAX_AGE_MS;
+  bool fresh(uint32_t now) const {
+    return isfinite(raw) && now - sampledAt <= SAMPLE_MAX_AGE_MS;
+  }
+};
+
+enum class ScaleStatus : uint8_t { Ready, Offline, Uncalibrated, Range };
+
+struct BowlWeight {
+  float grams;
+  ScaleStatus status;
+};
+
+// The sensor task owns sampling. Calibration and portion control run on the Arduino loop.
+struct BowlScale {
+  HX711 sensor;
+  Calibration cal;
+
+  ScaleReading snapshot() const {
+    portENTER_CRITICAL(&scaleMux);
+    const ScaleReading copy = reading;
+    portEXIT_CRITICAL(&scaleMux);
+    return copy;
   }
 
   bool calibrated() const {
     return isfinite(cal.zero) && isfinite(cal.countsPerGram) && fabsf(cal.countsPerGram) >= 1.0f;
   }
 
-  float gramsFrom(float reading) const {
-    if (!fresh() || !calibrated()) return NAN;
-    const float net = (reading - cal.zero) / cal.countsPerGram;
+  float gramsFrom(float counts) const {
+    if (!calibrated()) return NAN;
+    const float net = (counts - cal.zero) / cal.countsPerGram;
     if (!isfinite(net) || net < -5.0f || net > MAX_SCALE_G) return NAN;
     return fmaxf(0.0f, net);
   }
 
-  float grams() const { return gramsFrom(raw); }
-  float instantGrams() const { return gramsFrom(latest); }
+  BowlWeight weight() const {
+    const ScaleReading copy = snapshot();
+    if (!copy.fresh(millis())) return {NAN, ScaleStatus::Offline};
+    if (!calibrated()) return {NAN, ScaleStatus::Uncalibrated};
+    const float grams = gramsFrom(copy.raw);
+    return {grams, isfinite(grams) ? ScaleStatus::Ready : ScaleStatus::Range};
+  }
 
   void sample() {
     if (!sensor.is_ready()) return;
     const float value = sensor.read(5);
-    if (sensor.getLastError() != HX711_OK || !isfinite(value) ||
-        value <= -8388608.0f || value >= 8388607.0f) {
-      raw = NAN;
-      return;
+    const bool valid = sensor.getLastError() == HX711_OK && isfinite(value) &&
+                       value > -8388608.0f && value < 8388607.0f;
+    const uint32_t now = millis();
+    portENTER_CRITICAL(&scaleMux);
+    reading.latest = valid ? value : NAN;
+    if (valid) {
+      // Ignore isolated spikes for the display. The dispenser uses only new, unfiltered readings.
+      if (reading.fresh(now)) {
+        const float low = fminf(value, previous);
+        const float high = fmaxf(value, previous);
+        const float median = constrain(older, low, high);
+        reading.raw += (median - reading.raw) * 0.28f;
+      } else {
+        reading.raw = value;
+        previous = value;
+      }
+      older = previous;
+      previous = value;
+      reading.sampledAt = now;
     }
-    raw = fresh() ? raw + (value - raw) * 0.28f : value;
-    latest = value;
-    sampledAt = millis();
+    portEXIT_CRITICAL(&scaleMux);
   }
+
+ private:
+  ScaleReading reading;
+  float previous = NAN, older = NAN;
 } foodScale, waterScale;
 
 enum class Result : uint8_t { Empty, Pending, Completed, Failed, PumpCompleted };
@@ -279,7 +319,7 @@ bool setPumpMode(PumpMode mode) {
   bool accepted = mode == PumpMode::Off;
   if (accepted) {
     applyPump(mode, false, PumpFault::None, now);
-  } else if (waterTaskReady && !waterPump.on) {
+  } else if (sensorTaskReady && !waterPump.on) {
     if (mode == PumpMode::Auto && BOWL_FLOAT_CONNECTED) {
       waterPump.lowSince = now;
       applyPump(mode, false, PumpFault::None, now);
@@ -317,17 +357,13 @@ void servicePump() {
   portEXIT_CRITICAL(&waterMux);
 }
 
-// For plain water at room temperature, approximate 1 gram as 1 mL.
-const char *waterScaleStatus(float ml) {
-  if (isfinite(ml)) return "ready";
-  if (!waterScale.fresh()) return "offline";
-  return waterScale.calibrated() ? "range" : "uncalibrated";
-}
-
-const char *foodScaleStatus(float grams) {
-  if (isfinite(grams)) return "ready";
-  if (!foodScale.fresh()) return "offline";
-  return foodScale.calibrated() ? "range" : "uncalibrated";
+const char *scaleStatusName(ScaleStatus status) {
+  switch (status) {
+    case ScaleStatus::Ready: return "ready";
+    case ScaleStatus::Uncalibrated: return "uncalibrated";
+    case ScaleStatus::Range: return "range";
+    default: return "offline";
+  }
 }
 
 const char *feedFaultName(FeedFault fault) {
@@ -346,14 +382,15 @@ void drawDisplays() {
   char line[24];
   foodDisplay.clearBuffer();
   foodDisplay.drawStr(0, 12, "PAKAN - LOAD CELL");
-  const float grams = foodScale.grams();
+  const BowlWeight food = foodScale.weight();
+  const float grams = food.grams;
   if (isfinite(grams)) {
     snprintf(line, sizeof(line), "Berat %.1f g", grams);
     foodDisplay.drawStr(0, 28, line);
-  } else if (!foodScale.fresh()) {
+  } else if (food.status == ScaleStatus::Offline) {
     foodDisplay.drawStr(0, 28, "HX711 menunggu");
   } else {
-    foodDisplay.drawStr(0, 28, foodScale.calibrated() ? "Periksa beban" : "TARE/CAL FOOD");
+    foodDisplay.drawStr(0, 28, food.status == ScaleStatus::Range ? "Periksa beban" : "TARE/CAL FOOD");
   }
   foodDisplay.drawStr(0, 43, motorRunning ? "MOTOR BERPUTAR" : feedCycle.active() ? "CEK BERAT" :
                      !armed ? "MOTOR DISARM" : isfinite(grams) ? "SIAP BERI PAKAN" : "CEK TIMBANGAN");
@@ -365,14 +402,15 @@ void drawDisplays() {
   const uint32_t now = millis();
   waterDisplay.clearBuffer();
   waterDisplay.drawStr(0, 12, "AIR - MANGKUK");
-  const float ml = waterScale.grams();
+  const BowlWeight bowl = waterScale.weight();
+  const float ml = bowl.grams;
   if (isfinite(ml)) {
     snprintf(line, sizeof(line), "Air %.1f mL", ml);
     waterDisplay.drawStr(0, 27, line);
-  } else if (!waterScale.fresh()) {
+  } else if (bowl.status == ScaleStatus::Offline) {
     waterDisplay.drawStr(0, 27, "HX711 menunggu");
   } else {
-    waterDisplay.drawStr(0, 27, waterScale.calibrated() ? "Periksa beban" : "TARE/CAL WATER");
+    waterDisplay.drawStr(0, 27, bowl.status == ScaleStatus::Range ? "Periksa beban" : "TARE/CAL WATER");
   }
   const float percent = water.percent(now);
   const float cm = water.distance(now);
@@ -405,7 +443,12 @@ void readTank() {
   portEXIT_CRITICAL(&waterMux);
 }
 
-void waterTask(void *) {
+void sampleScales() {
+  foodScale.sample();
+  waterScale.sample();
+}
+
+void sensorTask(void *) {
   uint32_t lastPing = millis() - SAMPLE_INTERVAL_MS;
   for (;;) {
     if (millis() - lastPing >= SAMPLE_INTERVAL_MS) {
@@ -413,6 +456,7 @@ void waterTask(void *) {
       lastPing = millis();
     }
     servicePump();
+    sampleScales();
     vTaskDelay(pdMS_TO_TICKS(20));
   }
 }
@@ -448,20 +492,21 @@ void saveScalePoint(bool isWater, float referenceGrams) {
   BowlScale &scale = isWater ? waterScale : foodScale;
   const char *label = isWater ? "WATER" : "FOOD";
   const char *key = isWater ? "water-cal" : "food-cal";
-  if (!scale.fresh()) {
+  const ScaleReading reading = scale.snapshot();
+  if (!reading.fresh(millis()) || !isfinite(reading.latest)) {
     Serial.printf("Tunggu pembacaan HX711 %s yang valid.\n", label);
     return;
   }
   Calibration next = scale.cal;
   const bool tare = referenceGrams == 0;
   if (tare) {
-    next.zero = scale.raw;
+    next.zero = reading.raw;
   } else {
     if (!isfinite(next.zero)) {
       Serial.printf("Kosongkan mangkuk dan kirim TARE %s sebelum CAL %s.\n", label, label);
       return;
     }
-    next.countsPerGram = (scale.raw - next.zero) / referenceGrams;
+    next.countsPerGram = (reading.raw - next.zero) / referenceGrams;
     if (!isfinite(next.countsPerGram) || fabsf(next.countsPerGram) < 1.0f) {
       Serial.printf("Tunggu beban acuan stabil, lalu ulangi CAL %s.\n", label);
       return;
@@ -493,12 +538,13 @@ void readSerial() {
                     connected ? "tersambung" : "offline", clockReady() ? "siap" : "menunggu",
                     apiReady ? "siap" : "menunggu", water.distance(now), water.percent(now),
                     motorRunning ? "berputar" : armed ? "siap" : "disarm");
-      Serial.printf("HX711=%s pakan=%.1f g\n", foodScale.fresh() ? "terbaca" : "menunggu", foodScale.grams());
+      const BowlWeight food = foodScale.weight();
+      Serial.printf("HX711 FOOD=%s pakan=%.1f g\n", scaleStatusName(food.status), food.grams);
       Serial.printf("Pakan live=%s | takaran terakhir=%.1f g | keadaan=%s\n",
-                    armed && isfinite(foodScale.grams()) ? "siap" : "menunggu",
+                    armed && food.status == ScaleStatus::Ready ? "siap" : "menunggu",
                     feedCycle.measuredG, feedCycle.active() ? "berjalan" : feedFaultName(lastFeedFault));
-      const float ml = waterScale.grams();
-      Serial.printf("HX711 WATER=%s mangkuk=%.1f mL\n", waterScaleStatus(ml), ml);
+      const BowlWeight bowl = waterScale.weight();
+      Serial.printf("HX711 WATER=%s mangkuk=%.1f mL\n", scaleStatusName(bowl.status), bowl.grams);
       Serial.printf("Pompa=%s mode=%s pelampung=%s gangguan=%s\n", pump.on ? "aktif" : "berhenti",
                     pumpModeName(pump.mode), !BOWL_FLOAT_CONNECTED ? "belum dipasang" : pump.bowlLow ? "rendah" : "batas/terbuka",
                     pump.fault == PumpFault::None ? "-" : pumpFaultName(pump.fault));
@@ -667,13 +713,16 @@ void sendTelemetry(const TankState &water, const PumpState &pump) {
   formatUtc(observed.tv_sec, timestamp, static_cast<unsigned>(observed.tv_usec / 1000));
   JsonDocument doc;
   doc["observedAt"] = timestamp;
-  const float grams = foodScale.grams();
+  const BowlWeight food = foodScale.weight();
+  const float grams = food.grams;
   const uint32_t now = millis();
   const float percent = water.percent(now);
   const float cm = water.distance(now);
   doc["foodG"] = isfinite(grams) ? grams : 0.0f;
-  const float ml = waterScale.grams();
-  doc["waterScale"] = waterScaleStatus(ml);
+  // For plain water at room temperature, approximate 1 gram as 1 mL.
+  const BowlWeight bowl = waterScale.weight();
+  const float ml = bowl.grams;
+  doc["waterScale"] = scaleStatusName(bowl.status);
   if (isfinite(ml)) doc["waterMl"] = ml;
   else doc["waterMl"] = nullptr;
   if (isfinite(percent)) doc["waterLevel"] = percent;
@@ -682,11 +731,11 @@ void sendTelemetry(const TankState &water, const PumpState &pump) {
   doc["pumpOn"] = pump.on;
   JsonObject control = doc["pumpControl"].to<JsonObject>();
   control["mode"] = pumpModeName(pump.mode);
-  control["autoAvailable"] = waterTaskReady && BOWL_FLOAT_CONNECTED;
+  control["autoAvailable"] = sensorTaskReady && BOWL_FLOAT_CONNECTED;
   if (pump.fault != PumpFault::None) control["fault"] = pumpFaultName(pump.fault);
   JsonObject feed = doc["feedControl"].to<JsonObject>();
   feed["armed"] = armed;
-  feed["scale"] = foodScaleStatus(grams);
+  feed["scale"] = scaleStatusName(food.status);
   if (lastFeedFault != FeedFault::None) feed["fault"] = feedFaultName(lastFeedFault);
   doc["auger"] = feedCycle.active() ? "feeding" : "idle";
   const int32_t rssi = WiFi.RSSI();
@@ -905,11 +954,12 @@ bool reportScheduledEvent() {
 
 void serviceDispenser() {
   if (feedSource == FeedSource::None) return;
-  if (feedCycle.tick(millis(), armed, foodScale.instantGrams(), foodScale.sampledAt)) {
+  const ScaleReading reading = foodScale.snapshot();
+  if (feedCycle.tick(millis(), armed, foodScale.gramsFrom(reading.latest), reading.sampledAt)) {
     motorRunning = true;
-    stepIndex = (stepIndex + 1) % sizeof(HALF_STEPS);
+    stepIndex = (stepIndex + 1) % sizeof(FULL_STEP_PHASES);
     for (size_t pin = 0; pin < sizeof(MOTOR_PINS); ++pin) {
-      digitalWrite(MOTOR_PINS[pin], (HALF_STEPS[stepIndex] >> pin) & 1);
+      digitalWrite(MOTOR_PINS[pin], (FULL_STEP_PHASES[stepIndex] >> pin) & 1);
     }
   }
   if (!feedCycle.turning() && motorRunning) {
@@ -919,11 +969,11 @@ void serviceDispenser() {
   if (!feedCycle.done()) return;
   const bool success = feedCycle.succeeded();
   if (feedSource == FeedSource::MotorTest) {
-    Serial.printf("Uji motor %s | %lu half-step.\n", success ? "selesai" : "berhenti",
+    Serial.printf("Uji motor %s | %lu full-step.\n", success ? "selesai" : "berhenti",
                   static_cast<unsigned long>(feedCycle.steps));
   } else {
     lastFeedFault = feedCycle.fault;
-    Serial.printf("Pakan %s | %.1f g terukur | %lu half-step | %s.\n",
+    Serial.printf("Pakan %s | %.1f g terukur | %lu full-step | %s.\n",
                   success ? "selesai" : "berhenti", feedCycle.measuredG,
                   static_cast<unsigned long>(feedCycle.steps), feedFaultName(lastFeedFault));
     if (feedSource == FeedSource::Command) {
@@ -1089,8 +1139,11 @@ void setup() {
   waterDisplay.begin();
   foodDisplay.setFont(u8g2_font_6x12_tf);
   waterDisplay.setFont(u8g2_font_6x12_tf);
-  waterTaskReady = xTaskCreate(waterTask, "pawsense-water", 4096, nullptr, 2, nullptr) == pdPASS;
-  if (!waterTaskReady) Serial.println("Tugas pengawasan air gagal dimulai. Pompa dinonaktifkan.");
+  // Keep the ultrasonic echo wait off the motor's loop core on the ESP32 DevKit.
+  const BaseType_t sensorCore = portNUM_PROCESSORS > 1 && ARDUINO_RUNNING_CORE == 0 ? 1 : 0;
+  sensorTaskReady = xTaskCreatePinnedToCore(sensorTask, "pawsense-sensors", 4096, nullptr, 2,
+                                          nullptr, sensorCore) == pdPASS;
+  if (!sensorTaskReady) Serial.println("Tugas sensor gagal dimulai. Pompa dinonaktifkan.");
   drawDisplays();
 
   Serial.printf("PawSense Live | porsi HX711 pakan + air | pompa air | chip %s | ketik STATUS.\n",
@@ -1121,7 +1174,8 @@ void loop() {
   if (localMotorRequested) {
     localMotorRequested = false;
     if (armed) {
-      Serial.println("Uji motor lokal | 4096 half-step, sekitar satu putaran poros.");
+      Serial.printf("Uji motor lokal | %u full-step, sekitar satu putaran poros.\n",
+                    static_cast<unsigned>(FeedCycle::StepsPerTurn));
       feedSource = FeedSource::MotorTest;
       feedCycle.startMotorTest(millis());
     }
@@ -1131,10 +1185,9 @@ void loop() {
     delay(1);
     return;
   }
-  foodScale.sample();
-  waterScale.sample();
+  if (!sensorTaskReady) sampleScales();
   if (millis() - lastDisplay >= SAMPLE_INTERVAL_MS) {
-    if (!waterTaskReady) readTank();
+    if (!sensorTaskReady) readTank();
     drawDisplays();
     lastDisplay = millis();
   }

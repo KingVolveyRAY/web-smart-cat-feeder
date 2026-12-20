@@ -242,17 +242,18 @@ Posisikan batas minimum tangki di atas inlet pompa. Arahkan ujung keluaran selan
 #### Penakaran dan jadwal pakan
 
 1. Buka **Serial Monitor 115200** dengan **Newline**, kalibrasi timbangan pakan, lalu cek `STATUS`. Kirim `ARM` saat mekanisme siap. Saat ESP32 dinyalakan ulang, kirim `ARM` kembali untuk mengizinkan motor.
-2. Di dashboard, pilih **Beri pakan** atau atur jam dan target gram pada **Jadwal pakan**. Perangkat mengukur berat mangkuk sebelum mulai, lalu memutar stepper bertahap dan menimbang ulang di antara putaran. Kenaikan berat dicatat pada riwayat.
+2. Di dashboard, pilih **Beri pakan** atau atur jam dan target gram pada **Jadwal pakan**. Stepper memakai full-step dua kumparan dengan percepatan bertahap. Motor bergerak lebih lama saat pakan masih jauh dari target dan memperpendek gerakan saat sudah mendekati target. Perangkat menimbang di tiap jeda dan mencatat kenaikan berat pada riwayat.
 3. Porsi boleh berhenti ketika berat kurang hingga 0,6 g dari target. Batas penakaran adalah 150 detik atau 10 putaran poros nominal. Motor juga berhenti saat timbangan kehilangan bacaan stabil atau pakan tidak bertambah. `DISARM` menghentikan motor dan pompa.
 4. Setiap ID jadwal dijalankan maksimal sekali per tanggal WIB. ESP32 menyinkronkan jadwal saat koneksi tersedia. Riwayat menampilkan gram terukur atau peringatan bila pemberian pakan terhenti.
 
-Untuk memeriksa poros secara lokal, jalankan `ARM` lalu `TEST MOTOR` dengan jalur pakan kosong. Uji mengirim 4.096 half-step, sekitar satu putaran poros 28BYJ-48 dalam 12 detik.
+Untuk memeriksa poros secara lokal, jalankan `ARM` lalu `TEST MOTOR` dengan jalur pakan kosong. Uji mengirim 2.048 full-step secara kontinu. Itu sekitar satu putaran poros 28BYJ-48 dalam 8–9 detik. Hubungkan daya ULN2003 ke adaptor yang sesuai dengan tegangan tertulis pada motor dan satukan GND adaptor dengan GND ESP32.
 
 ### Cek telemetri pada ESP32
 
 Sketch memprioritaskan telemetri saat terhubung dan mencoba ulang HTTPS otomatis setelah koneksi gagal. `Telemetri HTTP 200` di Serial Monitor berarti API menerima pengiriman. Dashboard menampilkan **Offline** jika telemetri terakhir lebih dari 30 detik.
 
 - `ESP_ERR_HTTP_CONNECT` dan `HTTP -1` berarti ESP32 belum menerima respons HTTP. Kirim `STATUS` untuk melihat Wi-Fi, kekuatan sinyal, dan waktu pengiriman telemetri terakhir yang berhasil.
+- Jika berat tampil `nan`, periksa `HX711 FOOD` dan `HX711 WATER` di `STATUS`. Status `offline` berarti bacaan HX711 belum tersedia atau sudah lebih dari dua detik. Periksa VCC, GND, DT, dan SCK. Untuk status `range`, pastikan mangkuk bertumpu bebas pada platform load cell, lalu ulangi `TARE` dan `CAL` dengan beban acuan. Status `uncalibrated` berarti timbangan perlu dikalibrasi.
 - Jika `jarak=nan`, periksa pembacaan ECHO ultrasonik. Jika jarak terbaca tetapi `tangki=nan`, gunakan `TANK EMPTY` dan `TANK FULL` untuk menyimpan jarak air saat tangki kosong dan penuh.
 
 ### Opsi broker MQTT
