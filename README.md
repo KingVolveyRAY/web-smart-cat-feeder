@@ -233,7 +233,7 @@ Gunakan skema ini untuk pompa DC dua kabel dan MOSFET kanal-N yang bisa dikendal
 | Positif adaptor DC | Positif pompa |
 | Dioda flyback paralel pada pompa | Katoda bergaris ke positif pompa, anoda ke negatif pompa |
 
-1. Setelah sketch pompa di-upload, masuk ke dashboard dan buka kartu **Pompa air** di bagian **Telemetri perangkat**. Dengan air menutupi inlet pompa dan tangki minimal 20%, pilih **Isi manual**. Pompa berjalan hingga tiga detik. Tombol **Hentikan** mematikan pompa dan mode otomatis.
+1. Setelah sketch pompa di-upload, masuk ke dashboard dan buka kartu **Pompa air** di bagian **Telemetri perangkat**. Dengan air menutupi inlet pompa dan tangki terkalibrasi minimal 20%, pilih **Isi manual**. Pompa berjalan hingga tiga detik. Tombol **Hentikan** mematikan pompa dan mode otomatis. Untuk isi manual tanpa pelampung, biarkan D32 kosong dan gunakan `BOWL_FLOAT_CONNECTED = false`.
 2. Untuk isi otomatis, pasang satu sakelar pelampung di mangkuk pada batas isi yang diinginkan. Sambungkan kontak ke **GPIO32 (D32)** dan **GND**, lalu setel `BOWL_FLOAT_CONNECTED = true` dan upload. Kontak harus tersambung ke GND saat air rendah dan terbuka saat air mencapai batas. Periksa dua posisi dengan `STATUS` sebelum memberi daya ke pompa.
 3. Pilih **Otomatis** di kartu **Pompa air**. Setelah pelampung menunjukkan air rendah selama 1,5 detik, pompa boleh mulai jika tangki mencukupi. Pompa berhenti saat pelampung terbuka, level tangki terlalu rendah, atau pembacaan tangki kedaluwarsa. Batas awal isi otomatis delapan detik menghentikan dan menonaktifkan mode otomatis jika pelampung masih rendah. Sesuaikan `PUMP_AUTO_LIMIT_MS` berdasarkan laju pompa dan kapasitas aman mangkuk setelah uji manual.
 
@@ -241,9 +241,9 @@ Posisikan batas minimum tangki di atas inlet pompa. Arahkan ujung keluaran selan
 
 #### Penakaran dan jadwal pakan
 
-1. Buka **Serial Monitor 115200** dengan **Newline**, kalibrasi timbangan pakan, lalu cek `STATUS`. Kirim `ARM` saat mekanisme siap. Saat ESP32 dinyalakan ulang, kirim `ARM` kembali untuk mengizinkan motor.
+1. Kalibrasi timbangan pakan saat menyiapkan alat. Setiap dinyalakan, ESP32 memuat kalibrasi dari penyimpanan dan mengizinkan pemberian pakan otomatis jika penyimpanan siap. Beri daya melalui charger USB, lalu tunggu Wi-Fi, sinkronisasi jam, dan telemetri terbaru di dashboard.
 2. Di dashboard, pilih **Beri pakan** atau atur jam dan target gram pada **Jadwal pakan**. Stepper memakai full-step dua kumparan dengan percepatan bertahap. Motor bergerak lebih lama saat pakan masih jauh dari target dan memperpendek gerakan saat sudah mendekati target. Perangkat menimbang di tiap jeda dan mencatat kenaikan berat pada riwayat.
-3. Porsi boleh berhenti ketika berat kurang hingga 0,6 g dari target. Batas penakaran adalah 150 detik atau 10 putaran poros nominal. Motor juga berhenti saat timbangan kehilangan bacaan stabil atau pakan tidak bertambah. `DISARM` menghentikan motor dan pompa.
+3. Porsi boleh berhenti ketika berat kurang hingga 0,6 g dari target. Batas penakaran adalah 150 detik atau 10 putaran poros nominal. Motor juga berhenti saat timbangan kehilangan bacaan stabil atau pakan tidak bertambah. Untuk servis, `DISARM` menghentikan motor dan pompa serta menjeda pemberian pakan sampai `ARM` atau ESP32 dinyalakan ulang.
 4. Setiap ID jadwal dijalankan maksimal sekali per tanggal WIB. ESP32 menyinkronkan jadwal saat koneksi tersedia. Riwayat menampilkan gram terukur atau peringatan bila pemberian pakan terhenti.
 
 Untuk memeriksa poros secara lokal, jalankan `ARM` lalu `TEST MOTOR` dengan jalur pakan kosong. Uji mengirim 2.048 full-step secara kontinu. Itu sekitar satu putaran poros 28BYJ-48 dalam 8–9 detik. Hubungkan daya ULN2003 ke adaptor yang sesuai dengan tegangan tertulis pada motor dan satukan GND adaptor dengan GND ESP32.

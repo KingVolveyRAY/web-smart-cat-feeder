@@ -139,7 +139,7 @@ export function feedUnavailable(telemetry: Telemetry | null, online: boolean) {
     return telemetry.feedControl.scale === "uncalibrated" ? "Kalibrasi timbangan pakan dengan TARE FOOD dan CAL FOOD." :
       "Periksa timbangan pakan dan posisi mangkuk.";
   }
-  if (!telemetry.feedControl.armed) return "Kirim ARM di Serial Monitor saat perangkat siap.";
+  if (!telemetry.feedControl.armed) return "Motor pakan dijeda. Nyalakan ulang ESP32 dengan sketch PawSense terbaru.";
   return "";
 }
 

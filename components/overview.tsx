@@ -200,7 +200,7 @@ function pumpStatus({ canControl, online, control, pending, tankReady }: {
   if (control.fault) return pumpFaultMessages[control.fault];
   if (!tankReady) return "Kalibrasikan tangki dan pastikan level minimal 20%.";
   if (control.mode === "auto") return "Mode isi otomatis aktif.";
-  return control.autoAvailable ? "Isi manual hingga 3 detik." : "Isi manual hingga 3 detik. Pasang pelampung untuk isi otomatis.";
+  return "Isi manual hingga 3 detik.";
 }
 
 export function TelemetryCards({ telemetry, demo, online, canControl, busy, pumpPending, onPump }: {
@@ -262,9 +262,8 @@ export function TelemetryCards({ telemetry, demo, online, canControl, busy, pump
           actions={<div className="pump-actions" role="group" aria-label="Kontrol pompa air" aria-describedby="pump-status">
             <button type="button" className="button primary compact" disabled={!canStartPump || !tankReady}
               onClick={() => onPump({ kind: "pump", enabled: true })}>Isi manual</button>
-            <button type="button" className="button subtle compact" aria-pressed={autoActive}
-              disabled={!canStartPump || !pumpControl?.autoAvailable || autoActive}
-              onClick={() => onPump({ kind: "pump_auto" })}>Otomatis</button>
+            {pumpControl?.autoAvailable && <button type="button" className="button subtle compact" aria-pressed={autoActive}
+              disabled={!canStartPump || autoActive} onClick={() => onPump({ kind: "pump_auto" })}>Otomatis</button>}
             <button type="button" className="button quiet compact" disabled={!canSendPump || (!pumpOn && !autoActive)}
               onClick={() => onPump({ kind: "pump", enabled: false })}>Hentikan</button>
           </div>} />

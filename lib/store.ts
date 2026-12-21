@@ -212,7 +212,7 @@ async function issueCommand(client: PoolClient, config: LiveConfig, id: string, 
   );
   if (!result.rowCount) {
     throw new ApiError(409, command.kind === "feed"
-      ? "Pemberian pakan menunggu ESP32 Live, timbangan terkalibrasi, ARM, dan antrean yang kosong."
+      ? "Pemberian pakan menunggu ESP32 Live yang siap, timbangan terkalibrasi, dan antrean kosong."
       : "Perangkat offline, motor belum siap, atau masih ada perintah dalam antrean.");
   }
 }

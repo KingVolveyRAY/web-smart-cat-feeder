@@ -804,7 +804,7 @@ void pollCommand() {
       receipt.result = Result::Failed;
     }
   } else {
-    Serial.println("Perintah tidak dijalankan. Periksa ARM dan jenis perintah.");
+    Serial.println("Perintah kedaluwarsa atau perangkat belum siap menjalankannya.");
   }
   saveReceipt();
   ackPending = true;
@@ -1132,6 +1132,8 @@ void setup() {
       saveReceipt();
     }
   }
+  // Enable normal operation at boot. FeedCycle checks a stable baseline before any live movement.
+  armed = prefsReady;
 
   foodDisplay.setI2CAddress(0x3C << 1);
   waterDisplay.setI2CAddress(0x3C << 1);
