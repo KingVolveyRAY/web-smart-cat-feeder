@@ -201,7 +201,7 @@ Nilai `auger` bisa `idle`, `feeding`, `reversing`, atau `jammed`. `rssi` bersifa
 
 ### Sketch Live ESP32 DevKit
 
-Buka folder [`PawSenseUji`](firmware/PawSenseUji/) di Arduino IDE. Simpan `FeedCycle.h` di folder yang sama dengan `PawSenseUji.ino`. Pilih **ESP32 Dev Module**, instal **ArduinoJson 7**, **U8g2**, dan **HX711 by Rob Tillaart** (diuji dengan versi `0.7.0`). Isi `WIFI_SSID`, `WIFI_PASSWORD`, dan `DEVICE_TOKEN` sebelum upload.
+Buka [`PawSenseUji.ino`](firmware/PawSenseUji/PawSenseUji.ino) di Arduino IDE dari folder `PawSenseUji`. Pilih **ESP32 Dev Module**, instal **ArduinoJson 7**, **U8g2**, dan **HX711 by Rob Tillaart** (diuji dengan versi `0.7.0`). Isi `WIFI_SSID`, `WIFI_PASSWORD`, dan `DEVICE_TOKEN` sebelum upload.
 
 Setelah upload, sambungkan ESP32 ke charger USB. Tunggu hingga dashboard menampilkan **Terhubung** setelah ESP32 masuk Wi-Fi dan menyinkronkan jam. Buka **Perangkat → Kalibrasi sensor** saat menyiapkan sensor baru atau mengubah dudukannya. Kalibrasi tersimpan di ESP32 dan dimuat setiap perangkat menyala.
 
