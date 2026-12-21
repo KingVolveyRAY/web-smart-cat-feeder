@@ -198,14 +198,14 @@ function pumpStatus({ canControl, online, control, pending, tankReady }: {
   if (!control) return "Upload sketch pompa ke ESP32 untuk membuka kontrol.";
   if (pending) return "Menunggu konfirmasi ESP32.";
   if (control.fault) return pumpFaultMessages[control.fault];
-  if (!tankReady) return "Kalibrasikan tangki dan pastikan level minimal 20%.";
+  if (!tankReady) return "Kalibrasikan tangki di menu Perangkat dan pastikan level minimal 20%.";
   if (control.mode === "auto") return "Mode isi otomatis aktif.";
   return "Isi manual hingga 3 detik.";
 }
 
-export function TelemetryCards({ telemetry, demo, online, canControl, busy, pumpPending, onPump }: {
+export function TelemetryCards({ telemetry, demo, online, canControl, busy, pumpPending, pumpStopping, onPump }: {
   telemetry: Telemetry | null; demo: boolean; online: boolean; canControl: boolean; busy: boolean;
-  pumpPending: boolean; onPump: (command: PumpCommand) => void;
+  pumpPending: boolean; pumpStopping: boolean; onPump: (command: PumpCommand) => void;
 }) {
   const tankLevel = telemetry?.waterLevel ?? null;
   const foodScale = telemetry?.feedControl?.scale;
@@ -261,11 +261,11 @@ export function TelemetryCards({ telemetry, demo, online, canControl, busy, pump
           tone={pumpControl?.fault ? "amber" : "mint"} delay={0.135}
           actions={<div className="pump-actions" role="group" aria-label="Kontrol pompa air" aria-describedby="pump-status">
             <button type="button" className="button primary compact" disabled={!canStartPump || !tankReady}
-              onClick={() => onPump({ kind: "pump", enabled: true })}>Isi manual</button>
+              onClick={() => onPump({ kind: "pump", enabled: true })}>Nyalakan</button>
             {pumpControl?.autoAvailable && <button type="button" className="button subtle compact" aria-pressed={autoActive}
               disabled={!canStartPump || autoActive} onClick={() => onPump({ kind: "pump_auto" })}>Otomatis</button>}
-            <button type="button" className="button quiet compact" disabled={!canSendPump || (!pumpOn && !autoActive)}
-              onClick={() => onPump({ kind: "pump", enabled: false })}>Hentikan</button>
+            <button type="button" className="button quiet compact" disabled={!canSendPump || pumpStopping || (!pumpOn && !autoActive && !pumpPending)}
+              onClick={() => onPump({ kind: "pump", enabled: false })}>Matikan</button>
           </div>} />
       </div>
     </section>

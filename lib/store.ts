@@ -193,9 +193,20 @@ async function issueCommand(client: PoolClient, config: LiveConfig, id: string, 
     throw new ApiError(409, "ID sudah dipakai untuk perintah berbeda.");
   }
 
+  const stopPump = command.kind === "pump" && !command.enabled;
+  if (stopPump) {
+    // Expire outstanding activations and allow an acknowledgment for any already sent.
+    await client.query(
+      `UPDATE pawsense_commands SET expires_at=now(), status=CASE WHEN status='queued' THEN 'failed' ELSE status END
+       WHERE device_id=$1 AND status IN ('queued','sent') AND expires_at > now()
+       AND (payload @> '{"kind":"pump","enabled":true}' OR payload ->> 'kind'='pump_auto')`,
+      [config.deviceId],
+    );
+  }
   const result = await client.query(
-    `INSERT INTO pawsense_commands (id,device_id,payload)
-     SELECT $1,$2,$3::jsonb
+    `INSERT INTO pawsense_commands (id,device_id,payload,expires_at)
+     SELECT $1,$2,$3::jsonb,now() + CASE WHEN $3::jsonb ->> 'kind'='calibrate'
+       THEN interval '30 seconds' ELSE interval '2 minutes' END
      WHERE EXISTS (
        SELECT 1 FROM pawsense_telemetry t WHERE t.device_id=$2
        AND t.observed_at > now() - $4::integer * interval '1 millisecond'
@@ -204,17 +215,25 @@ async function issueCommand(client: PoolClient, config: LiveConfig, id: string, 
          AND t.data #>> '{feedControl,scale}' = 'ready'
        ))
        AND ($3::jsonb ->> 'kind' <> 'pump_auto' OR t.data #>> '{pumpControl,autoAvailable}' = 'true')
+       AND ($3::jsonb ->> 'kind' <> 'calibrate' OR (
+         t.data ? 'calibration' AND t.data ->> 'auger'='idle' AND t.data ->> 'pumpOn'='false'
+         AND t.data #>> '{pumpControl,mode}'='off'
+       ))
      ) AND NOT EXISTS (
        SELECT 1 FROM pawsense_commands WHERE device_id=$2
        AND status IN ('queued','sent') AND expires_at > now()
+       AND (NOT $5::boolean OR payload @> '{"kind":"pump","enabled":false}')
      )`,
-    [id, config.deviceId, command, TELEMETRY_MAX_AGE],
+    [id, config.deviceId, command, TELEMETRY_MAX_AGE, stopPump],
   );
-  if (!result.rowCount) {
-    throw new ApiError(409, command.kind === "feed"
-      ? "Pemberian pakan menunggu ESP32 Live yang siap, timbangan terkalibrasi, dan antrean kosong."
-      : "Perangkat offline, motor belum siap, atau masih ada perintah dalam antrean.");
+  if (result.rowCount) return;
+  if (command.kind === "feed") {
+    throw new ApiError(409, "Pemberian pakan menunggu ESP32 Live yang siap, timbangan terkalibrasi, dan antrean kosong.");
   }
+  if (command.kind === "calibrate") {
+    throw new ApiError(409, "Kalibrasi memerlukan firmware terbaru, perangkat siap, dan antrean kosong.");
+  }
+  throw new ApiError(409, "Perangkat offline, motor belum siap, atau masih ada perintah dalam antrean.");
 }
 
 export async function enqueueCommand(config: LiveConfig, id: string, command: DeviceCommand) {
@@ -232,19 +251,20 @@ export async function enqueueCommand(config: LiveConfig, id: string, command: De
   return { id };
 }
 
-export async function claimCommands(config: LiveConfig) {
+export async function claimCommands(config: LiveConfig, canCalibrate = false) {
   const { rows } = await database(config).query<{ id: string; payload: DeviceCommand; expires_at: Date }>(
     `WITH next_command AS (
        SELECT id FROM pawsense_commands
        WHERE device_id=$1 AND expires_at > now()
        AND (status='queued' OR (status='sent' AND lease_until <= now()))
-       ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED
+       AND ($2::boolean OR payload ->> 'kind'<>'calibrate')
+       ORDER BY (payload @> '{"kind":"pump","enabled":false}') DESC, created_at LIMIT 1 FOR UPDATE SKIP LOCKED
      )
      UPDATE pawsense_commands c SET status='sent', lease_until=now() + interval '15 seconds',
        expires_at=CASE WHEN c.status='queued' AND c.payload ->> 'kind'='feed'
          THEN now() + interval '3 minutes' ELSE c.expires_at END
      FROM next_command n WHERE c.id=n.id RETURNING c.id, c.payload, c.expires_at`,
-    [config.deviceId],
+    [config.deviceId, canCalibrate],
   );
   return rows.map((row) => ({ id: row.id, ...row.payload, expiresAt: row.expires_at.toISOString() }));
 }

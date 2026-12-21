@@ -1,6 +1,7 @@
 export const TIME_ZONE = "Asia/Jakarta";
 export const PORTION_MIN = 10;
 export const PORTION_MAX = 100;
+export const CALIBRATION_MAX_G = 5000;
 export const DEFAULT_DEVICE = "feeder-01";
 export const WATER_ALERT_LEVEL = 20;
 export const TELEMETRY_MAX_AGE = 30_000;
@@ -25,6 +26,15 @@ export type PumpControl = {
   fault?: "tank" | "timeout";
 };
 
+export type CalibrationState = { foodZero: boolean; waterZero: boolean; tankEmpty: boolean };
+export const calibrationPoints = ["food_zero", "food_reference", "water_zero", "water_reference", "tank_empty", "tank_full"] as const;
+export type CalibrationPoint = typeof calibrationPoints[number];
+export const calibrationPointLabels: Record<CalibrationPoint, string> = {
+  food_zero: "Titik nol pakan", food_reference: "Beban acuan pakan",
+  water_zero: "Titik nol air", water_reference: "Beban acuan air",
+  tank_empty: "Jarak tangki kosong", tank_full: "Jarak tangki penuh",
+};
+
 export const pumpFaultMessages = {
   tank: "Pompa berhenti. Periksa level tangki dan sensor ultrasonik.",
   timeout: "Batas waktu isi otomatis tercapai. Periksa aliran air dan pelampung.",
@@ -39,6 +49,7 @@ export type Telemetry = {
   waterScale?: ScaleStatus;
   pumpOn: boolean;
   pumpControl?: PumpControl;
+  calibration?: CalibrationState;
   lidClosed?: boolean;
   auger: AugerState;
   feedControl?: FeedControl;
@@ -55,7 +66,8 @@ export type ScheduleInput = {
 export type Schedule = ScheduleInput & { id: string };
 
 export type PumpCommand = { kind: "pump"; enabled: boolean } | { kind: "pump_auto" };
-export type DeviceCommand = { kind: "feed"; grams: number } | PumpCommand;
+export type CalibrationCommand = { kind: "calibrate"; point: CalibrationPoint; grams?: number };
+export type DeviceCommand = { kind: "feed"; grams: number } | PumpCommand | CalibrationCommand;
 export type CommandStatus = "queued" | "sent" | "completed" | "failed" | "expired";
 export type DeviceEventKind = "cat_detected" | "feeding_verified" | "consumption" | "scheduled_feed" | "jam";
 export type Activity = {
@@ -70,6 +82,7 @@ export type Activity = {
   status?: CommandStatus;
   grams?: number;
   enabled?: boolean;
+  point?: CalibrationPoint;
 };
 
 export type TrendDay = {
@@ -136,7 +149,7 @@ export function feedUnavailable(telemetry: Telemetry | null, online: boolean) {
   if (!telemetry.feedControl) return "Unggah sketch PawSense Live untuk menakar pakan.";
   if (telemetry.auger !== "idle") return "Tunggu motor kembali siaga.";
   if (telemetry.feedControl.scale !== "ready") {
-    return telemetry.feedControl.scale === "uncalibrated" ? "Kalibrasi timbangan pakan dengan TARE FOOD dan CAL FOOD." :
+    return telemetry.feedControl.scale === "uncalibrated" ? "Kalibrasi timbangan pakan di menu Perangkat." :
       "Periksa timbangan pakan dan posisi mangkuk.";
   }
   if (!telemetry.feedControl.armed) return "Motor pakan dijeda. Nyalakan ulang ESP32 dengan sketch PawSense terbaru.";

@@ -26,6 +26,9 @@ constexpr char DEVICE_TOKEN[] = "";
 constexpr char BASE_URL[] = "https://web-smart-cat-feeder.vercel.app";
 constexpr char ROOT_CA[] = "";
 constexpr bool BOWL_FLOAT_CONNECTED = false;
+// HIGH turns on the transistor that pulls a LOW-trigger relay input to GND.
+constexpr uint8_t PUMP_ON_LEVEL = HIGH;
+constexpr uint8_t PUMP_OFF_LEVEL = PUMP_ON_LEVEL == HIGH ? LOW : HIGH;
 
 constexpr uint8_t TANK_TRIG = 5, TANK_ECHO = 34;
 constexpr uint8_t PUMP_PIN = 25, BOWL_FLOAT_PIN = 32;
@@ -304,7 +307,7 @@ bool bowlNeedsWater() {
 void applyPump(PumpMode mode, bool on, PumpFault fault, uint32_t now) {
   if (waterPump.mode == mode && waterPump.on == on && waterPump.fault == fault) return;
   if (waterPump.on != on) {
-    gpio_set_level(static_cast<gpio_num_t>(PUMP_PIN), on);
+    gpio_set_level(static_cast<gpio_num_t>(PUMP_PIN), on ? PUMP_ON_LEVEL : PUMP_OFF_LEVEL);
     if (on) waterPump.startedAt = now;
   }
   waterPump.mode = mode;
@@ -462,61 +465,88 @@ void sensorTask(void *) {
 }
 
 bool saveTankCalibration(const TankCalibration &calibration) {
+  if (!prefsReady || prefs.putBytes("tank", &calibration, sizeof(calibration)) != sizeof(calibration)) return false;
   portENTER_CRITICAL(&waterMux);
   waterTank.calibration = calibration;
   portEXIT_CRITICAL(&waterMux);
-  return prefsReady && prefs.putBytes("tank", &calibration, sizeof(calibration)) == sizeof(calibration);
+  lastTelemetry = 0;
+  return true;
 }
 
-void saveTankPoint(bool empty) {
+bool saveTankPoint(bool empty, bool fromWeb) {
   const TankState water = tankState();
   const float cm = water.distance(millis());
   if (!isfinite(cm)) {
     Serial.println("Tunggu pembacaan ECHO yang valid.");
-    return;
+    return false;
   }
   TankCalibration next = water.calibration;
-  if (empty) next.emptyCm = cm;
-  else next.fullCm = cm;
+  if (empty) {
+    next.emptyCm = cm;
+    if (fromWeb) next.fullCm = 0;
+  } else {
+    if (fromWeb && next.emptyCm < 2.0f) return false;
+    next.fullCm = cm;
+  }
   if (next.emptyCm > 0 && next.fullCm > 0 && next.emptyCm - next.fullCm < 2.0f) {
     Serial.println("Jarak kosong harus minimal 2 cm lebih jauh dari jarak penuh. RESET TANK untuk mengulang.");
-    return;
+    return false;
   }
   const bool saved = saveTankCalibration(next);
   Serial.printf("Titik %s %.1f cm (%s).\n", empty ? "kosong" : "penuh", cm,
-                saved ? "tersimpan" : "berlaku hingga restart");
+                saved ? "tersimpan" : "gagal disimpan");
   drawDisplays();
+  return saved;
 }
 
-void saveScalePoint(bool isWater, float referenceGrams) {
+bool saveScalePoint(bool isWater, float referenceGrams, bool fromWeb) {
   BowlScale &scale = isWater ? waterScale : foodScale;
   const char *label = isWater ? "WATER" : "FOOD";
   const char *key = isWater ? "water-cal" : "food-cal";
   const ScaleReading reading = scale.snapshot();
   if (!reading.fresh(millis()) || !isfinite(reading.latest)) {
     Serial.printf("Tunggu pembacaan HX711 %s yang valid.\n", label);
-    return;
+    return false;
   }
   Calibration next = scale.cal;
   const bool tare = referenceGrams == 0;
   if (tare) {
     next.zero = reading.raw;
+    if (fromWeb) next.countsPerGram = 0;
   } else {
     if (!isfinite(next.zero)) {
       Serial.printf("Kosongkan mangkuk dan kirim TARE %s sebelum CAL %s.\n", label, label);
-      return;
+      return false;
     }
     next.countsPerGram = (reading.raw - next.zero) / referenceGrams;
     if (!isfinite(next.countsPerGram) || fabsf(next.countsPerGram) < 1.0f) {
       Serial.printf("Tunggu beban acuan stabil, lalu ulangi CAL %s.\n", label);
-      return;
+      return false;
     }
   }
-  scale.cal = next;
   const bool saved = prefsReady && prefs.putBytes(key, &next, sizeof(next)) == sizeof(next);
+  if (saved) {
+    scale.cal = next;
+    lastTelemetry = 0;
+  }
   Serial.printf("%s %s (%s).\n", label, tare ? "titik nol ditetapkan" : "kalibrasi selesai",
-                saved ? "tersimpan" : "berlaku hingga restart");
+                saved ? "tersimpan" : "gagal disimpan");
   drawDisplays();
+  return saved;
+}
+
+bool applyCalibration(JsonObjectConst command) {
+  if (feedCycle.active() || pumpState().mode != PumpMode::Off) return false;
+  const char *point = command["point"] | "";
+  if (strcmp(point, "tank_empty") == 0) return saveTankPoint(true, true);
+  if (strcmp(point, "tank_full") == 0) return saveTankPoint(false, true);
+  if (strcmp(point, "food_zero") == 0) return saveScalePoint(false, 0, true);
+  if (strcmp(point, "water_zero") == 0) return saveScalePoint(true, 0, true);
+  const float grams = command["grams"] | NAN;
+  if (!isfinite(grams) || grams < 1.0f || grams > MAX_SCALE_G) return false;
+  if (strcmp(point, "food_reference") == 0) return saveScalePoint(false, grams, true);
+  if (strcmp(point, "water_reference") == 0) return saveScalePoint(true, grams, true);
+  return false;
 }
 
 void readSerial() {
@@ -585,7 +615,7 @@ void readSerial() {
       Serial.println(setPumpMode(PumpMode::Auto) ? "Mode isi otomatis aktif." :
                      "Mode otomatis menunggu pelampung atau pompa berhenti.");
     } else if (serialLine == "TARE FOOD" || serialLine == "TARE WATER") {
-      saveScalePoint(serialLine == "TARE WATER", 0);
+      saveScalePoint(serialLine == "TARE WATER", 0, false);
     } else if (serialLine.startsWith("CAL FOOD ") || serialLine.startsWith("CAL WATER ")) {
       const bool isWater = serialLine.startsWith("CAL WATER ");
       const char *value = serialLine.c_str() + (isWater ? strlen("CAL WATER ") : strlen("CAL FOOD "));
@@ -594,13 +624,13 @@ void readSerial() {
       if (end == value || *end || !isfinite(grams) || grams < 1.0f || grams > MAX_SCALE_G) {
         Serial.println("Berat acuan 1 sampai 5000 g. Contoh CAL FOOD 100 atau CAL WATER 100.");
       } else {
-        saveScalePoint(isWater, grams);
+        saveScalePoint(isWater, grams, false);
       }
     } else if (serialLine == "TANK EMPTY" || serialLine == "TANK FULL") {
-      saveTankPoint(serialLine == "TANK EMPTY");
+      saveTankPoint(serialLine == "TANK EMPTY", false);
     } else if (serialLine == "RESET TANK") {
       const bool saved = saveTankCalibration({});
-      Serial.println(saved ? "Kalibrasi tangki dihapus." : "Kalibrasi tangki dihapus hingga restart.");
+      Serial.println(saved ? "Kalibrasi tangki dihapus." : "Kalibrasi tangki gagal dihapus.");
       drawDisplays();
     } else if (serialLine.length()) {
       Serial.println("STATUS | TARE FOOD | CAL FOOD <gram> | TARE WATER | CAL WATER <gram> | TANK EMPTY | TANK FULL | RESET TANK | ARM | TEST MOTOR | DISARM");
@@ -728,6 +758,12 @@ void sendTelemetry(const TankState &water, const PumpState &pump) {
   if (isfinite(percent)) doc["waterLevel"] = percent;
   else doc["waterLevel"] = nullptr;
   if (isfinite(cm)) doc["waterDistanceCm"] = cm;
+  if (prefsReady) {
+    JsonObject calibration = doc["calibration"].to<JsonObject>();
+    calibration["foodZero"] = isfinite(foodScale.cal.zero);
+    calibration["waterZero"] = isfinite(waterScale.cal.zero);
+    calibration["tankEmpty"] = water.calibration.emptyCm >= 2.0f;
+  }
   doc["pumpOn"] = pump.on;
   JsonObject control = doc["pumpControl"].to<JsonObject>();
   control["mode"] = pumpModeName(pump.mode);
@@ -761,7 +797,7 @@ bool commandIsCurrent(const char *expiry) {
 
 void pollCommand() {
   String response;
-  const int status = requestApi("/api/device/commands", HTTP_METHOD_POST, nullptr, &response);
+  const int status = requestApi("/api/device/commands?calibrate=1", HTTP_METHOD_POST, nullptr, &response);
   if (status != 200) {
     Serial.printf("Ambil perintah HTTP %d\n", status);
     return;
@@ -787,13 +823,17 @@ void pollCommand() {
   const bool feed = armed && strcmp(kind, "feed") == 0 && grams >= MIN_PORTION_G && grams <= MAX_PORTION_G;
   const bool pump = strcmp(kind, "pump") == 0 && command["enabled"].is<bool>();
   const bool automatic = strcmp(kind, "pump_auto") == 0;
-  if ((feed || pump || automatic) && commandIsCurrent(command["expiresAt"] | "")) {
+  const bool calibrate = strcmp(kind, "calibrate") == 0;
+  if ((feed || pump || automatic || calibrate) && commandIsCurrent(command["expiresAt"] | "")) {
     const bool stop = pump && !command["enabled"].as<bool>();
     receipt.result = Result::Pending;
     if (stop || saveReceipt()) {
       if (feed) {
         beginFeeding(FeedSource::Command, grams);
         return;
+      }
+      if (calibrate) {
+        receipt.result = applyCalibration(command) ? Result::Completed : Result::Failed;
       } else {
         const PumpMode mode = stop ? PumpMode::Off : automatic ? PumpMode::Auto : PumpMode::Manual;
         receipt.result = setPumpMode(mode) ? Result::PumpCompleted : Result::Failed;
@@ -894,7 +934,7 @@ void makeEventId(char id[37]) {
 }
 
 void runScheduledFeed() {
-  if (!armed || !scheduleReady || !schedulePlan.count) return;
+  if (!armed || !scheduleReady || !schedulePlan.count || !foodScale.calibrated()) return;
   const time_t now = time(nullptr);
   const tm local = wibTime(now);
   const int date = (local.tm_year + 1900) * 10000 + (local.tm_mon + 1) * 100 + local.tm_mday;
@@ -1054,7 +1094,7 @@ void serviceNetwork() {
     return;
   }
   if (feedCycle.active()) return;
-  if (scheduleDue) {
+  if (scheduleDue && !pump.on) {
     syncSchedules();
     lastScheduleSync = millis();
     return;
@@ -1067,11 +1107,11 @@ void serviceNetwork() {
     return;
   }
   if (reportScheduledEvent()) return;
-  if (!ackPending) {
+  if (!ackPending && !pump.on) {
     runScheduledFeed();
     if (feedCycle.active()) return;
   }
-  if (!ackPending && now - lastCommandPoll >= 3000) {
+  if (!ackPending && now - lastCommandPoll >= (pump.on ? 500 : 3000)) {
     pollCommand();
     lastCommandPoll = millis();
   }
@@ -1086,7 +1126,7 @@ void setup() {
   pinMode(TANK_TRIG, OUTPUT);
   digitalWrite(TANK_TRIG, LOW);
   pinMode(TANK_ECHO, INPUT);
-  gpio_set_level(static_cast<gpio_num_t>(PUMP_PIN), LOW);
+  gpio_set_level(static_cast<gpio_num_t>(PUMP_PIN), PUMP_OFF_LEVEL);
   pinMode(PUMP_PIN, OUTPUT);
   if (BOWL_FLOAT_CONNECTED) pinMode(BOWL_FLOAT_PIN, INPUT_PULLUP);
   foodScale.sensor.begin(FOOD_DT, FOOD_SCK, true, false);

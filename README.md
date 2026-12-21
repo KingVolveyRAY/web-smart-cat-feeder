@@ -195,12 +195,15 @@ Nilai `auger` bisa `idle`, `feeding`, `reversing`, atau `jammed`. `rssi` bersifa
 - Untuk `scheduled_feed`, kirim `dispensedG`. Gunakan `jam` untuk mencatat kemacetan. Grafik menjumlahkan event `consumption` dan `feeding_verified`. Kirim setiap delta konsumsi hanya sekali meski kamera dan sensor sama-sama melaporkannya.
 - Perintah `feed` memakai target `grams` dari 10 hingga 100. Telemetri ESP32 mengirim `feedControl` dengan `armed: true` dan `scale: "ready"` saat penakaran siap. Perintah yang mengantre berlaku dua menit. Setelah ESP32 mengambil perintah pakan, batas konfirmasinya menjadi tiga menit. Jika konfirmasi belum sampai, perintah dapat dikirim ulang sesudah 15 detik dengan ID yang sama.
 - Perintah `pump` dengan `enabled: true` memulai isi manual. `enabled: false` menghentikan pompa dan mode otomatis. Perintah `pump_auto` mengaktifkan isi otomatis pada perangkat yang melaporkan `autoAvailable: true`.
+- Perintah `calibrate` menyimpan `point` untuk timbangan pakan, timbangan air, atau jarak tangki. Titik `food_reference` dan `water_reference` menyertakan `grams`. Sketch Live yang mendukung kalibrasi mengirim status `calibration` dan mengambil perintah melalui `/api/device/commands?calibrate=1`. Langkah kalibrasi berlaku 30 detik.
 - Simpan ID perintah yang sudah mulai diproses secara persisten. Abaikan perintah kedaluwarsa dan kirim ulang konfirmasi untuk duplikat. Jalankan setiap jadwal sekali per ID per tanggal setempat.
 - Telemetri bisa menyertakan `lidClosed` jika perangkat memiliki sensor tutup. API juga menerima kolom UV-C dari firmware lama.
 
 ### Sketch Live ESP32 DevKit
 
 Buka folder [`PawSenseUji`](firmware/PawSenseUji/) di Arduino IDE. Simpan `FeedCycle.h` di folder yang sama dengan `PawSenseUji.ino`. Pilih **ESP32 Dev Module**, instal **ArduinoJson 7**, **U8g2**, dan **HX711 by Rob Tillaart** (diuji dengan versi `0.7.0`). Isi `WIFI_SSID`, `WIFI_PASSWORD`, dan `DEVICE_TOKEN` sebelum upload.
+
+Setelah upload, sambungkan ESP32 ke charger USB. Tunggu hingga dashboard menampilkan **Terhubung** setelah ESP32 masuk Wi-Fi dan menyinkronkan jam. Buka **Perangkat → Kalibrasi sensor** saat menyiapkan sensor baru atau mengubah dudukannya. Kalibrasi tersimpan di ESP32 dan dimuat setiap perangkat menyala.
 
 #### Dua load cell dan dua HX711
 
@@ -213,14 +216,35 @@ Buka folder [`PawSenseUji`](firmware/PawSenseUji/) di Arduino IDE. Simpan `FeedC
 
 Gunakan satu modul per mangkuk. Hubungkan eksitasi ke E+/E− dan sinyal ke A+/A− sesuai panduan masing-masing load cell. Kencangkan ujung tetap ke rangka. Ujung bebas menahan platform. Pastikan selang, kabel dan dudukan tidak menekan mangkuk.
 
-1. Hentikan pompa dan motor. Di Serial Monitor pilih 115200 baud dan Newline. Pasang kedua mangkuk kosong, tunggu stabil lalu kirim `TARE FOOD` dan `TARE WATER` secara terpisah.
-2. Letakkan beban acuan 100 g di mangkuk pakan. Tunggu stabil dan kirim `CAL FOOD 100`. Pindahkan beban ke mangkuk air, tunggu stabil dan kirim `CAL WATER 100`. Ganti angka sesuai berat nyata dalam gram. Kalibrasi masing-masing tersimpan terpisah. Kalibrasi pakan lama tetap berlaku bila dudukannya tidak berubah.
-3. Angkat beban, cek `STATUS`, lalu uji satu mangkuk bergantian. OLED Pakan menampilkan gram dan OLED Air memperkirakan volume air tawar dari berat bersih (1 g ≈ 1 mL). Setelah telemetri diterima, bandingkan dengan kartu masing-masing. Angka di mangkuk menunjukkan sisa air, bukan total yang diminum.
-4. Jika HX711 air belum siap, dashboard menampilkan status sensor. Jarak dan persentase tangki tetap berasal dari ultrasonik. Pengaman isi otomatis tetap memakai pelampung terpisah.
+1. Saat pompa dan motor berhenti, buka **Perangkat → Kalibrasi sensor**, pilih **Pakan** atau **Air mangkuk**, lalu pasang mangkuk kosong. Tunggu stabil, pilih **Simpan titik nol**, dan tunggu konfirmasi ESP32.
+2. Letakkan beban yang diketahui beratnya, misalnya 100 g. Masukkan berat nyata dalam gram dan pilih **Simpan beban acuan**. Tunggu konfirmasi sebelum mengangkat beban. Ulangi untuk timbangan lainnya. Setiap kali merekam titik nol dari web, selesaikan lagi langkah beban acuan.
+3. Angkat beban dan bandingkan OLED dengan kartu di dashboard. OLED Pakan menampilkan gram dan OLED Air memperkirakan volume air tawar dari berat bersih (1 g ≈ 1 mL).
 
 #### OLED air dan pompa
 
-Pasang ultrasonik menghadap air di **tangki suplai**. Kalibrasikan dengan `TANK EMPTY` dan `TANK FULL`. TRIG ke D5. Dari ECHO 5 V pasang 1 kΩ ke titik D34 dan 1,8 kΩ dari titik itu ke GND. Gunakan resistor 1%. OLED pakan memakai SDA D21 dan SCL D17. Kedua layar menempati bus terpisah. OLED SSD1306 air memakai alamat `0x3C`, SDA **D16**, SCL **D4**, 3V3, dan GND.
+Pasang ultrasonik menghadap air di **tangki suplai**. TRIG ke D5. Dari ECHO 5 V pasang 1 kΩ ke titik D34 dan 1,8 kΩ dari titik itu ke GND. Gunakan resistor 1%. OLED pakan memakai SDA D21 dan SCL D17. OLED SSD1306 air memakai alamat `0x3C`, SDA **D16**, SCL **D4**, 3V3, dan GND.
+
+Di **Kalibrasi sensor → Tangki**, simpan **jarak kosong** dan tunggu konfirmasi sebelum mengisi sampai batas penuh. Pilih **Simpan jarak penuh** saat permukaan tenang. Pada batas penuh, sisakan minimal 2 cm di bawah sensor. Kedua jarak harus berbeda minimal 2 cm.
+
+##### Relay 5 V untuk pompa DC
+
+Untuk modul pemicu High/Low, pilih jumper **L/LOW** dan gunakan transistor NPN seperti 2N2222 sebagai penghubung sinyal. GPIO25 mengaktifkan transistor dan transistor menarik `IN` relay ke GND. Ikuti pinout transistor yang digunakan.
+
+| Sambungan | Tujuan |
+| --- | --- |
+| 5 V DC | `DC+` atau `VCC` relay |
+| GND ESP32 dan negatif catu relay | `DC−` atau `GND` relay serta emitter 2N2222 |
+| D25 melalui resistor 2,2 kΩ | Base 2N2222 |
+| Resistor 10 kΩ | Antara base dan emitter 2N2222 |
+| Collector 2N2222 | `IN` relay |
+| Resistor 10 kΩ kedua | Dari `IN` ke `DC+` relay agar pemicu tetap HIGH saat transistor mati |
+| Positif adaptor pompa | `COM` relay |
+| `NO` relay | Positif pompa |
+| Negatif pompa | Negatif adaptor pompa |
+
+Pakai `COM` dan `NO` agar pompa mati saat relay belum aktif. Gunakan adaptor sesuai label tegangan pompa. Pasang dioda flyback paralel pada pompa dengan katoda bergaris ke positif pompa.
+
+##### Driver MOSFET
 
 Gunakan skema ini untuk pompa DC dua kabel dan MOSFET kanal-N yang bisa dikendalikan oleh sinyal **3,3 V aktif-HIGH**. Pilih MOSFET, dioda, dan adaptor DC sesuai tegangan serta arus start pompa. ESP32 bisa mendapat daya dari USB.
 
@@ -233,7 +257,9 @@ Gunakan skema ini untuk pompa DC dua kabel dan MOSFET kanal-N yang bisa dikendal
 | Positif adaptor DC | Positif pompa |
 | Dioda flyback paralel pada pompa | Katoda bergaris ke positif pompa, anoda ke negatif pompa |
 
-1. Setelah sketch pompa di-upload, masuk ke dashboard dan buka kartu **Pompa air** di bagian **Telemetri perangkat**. Dengan air menutupi inlet pompa dan tangki terkalibrasi minimal 20%, pilih **Isi manual**. Pompa berjalan hingga tiga detik. Tombol **Hentikan** mematikan pompa dan mode otomatis. Untuk isi manual tanpa pelampung, biarkan D32 kosong dan gunakan `BOWL_FLOAT_CONNECTED = false`.
+##### Kontrol pompa di dashboard
+
+1. Buka **Telemetri perangkat → Pompa air**. Dengan air menutupi inlet pompa dan tangki terkalibrasi minimal 20%, pilih **Nyalakan**. Pompa berjalan hingga tiga detik. Tombol **Matikan** membatalkan aktivasi yang masih mengantre atau menghentikan pompa jika sudah berjalan. Untuk isi manual tanpa pelampung, biarkan D32 kosong dan gunakan `BOWL_FLOAT_CONNECTED = false`.
 2. Untuk isi otomatis, pasang satu sakelar pelampung di mangkuk pada batas isi yang diinginkan. Sambungkan kontak ke **GPIO32 (D32)** dan **GND**, lalu setel `BOWL_FLOAT_CONNECTED = true` dan upload. Kontak harus tersambung ke GND saat air rendah dan terbuka saat air mencapai batas. Periksa dua posisi dengan `STATUS` sebelum memberi daya ke pompa.
 3. Pilih **Otomatis** di kartu **Pompa air**. Setelah pelampung menunjukkan air rendah selama 1,5 detik, pompa boleh mulai jika tangki mencukupi. Pompa berhenti saat pelampung terbuka, level tangki terlalu rendah, atau pembacaan tangki kedaluwarsa. Batas awal isi otomatis delapan detik menghentikan dan menonaktifkan mode otomatis jika pelampung masih rendah. Sesuaikan `PUMP_AUTO_LIMIT_MS` berdasarkan laju pompa dan kapasitas aman mangkuk setelah uji manual.
 
@@ -253,8 +279,8 @@ Untuk memeriksa poros secara lokal, jalankan `ARM` lalu `TEST MOTOR` dengan jalu
 Sketch memprioritaskan telemetri saat terhubung dan mencoba ulang HTTPS otomatis setelah koneksi gagal. `Telemetri HTTP 200` di Serial Monitor berarti API menerima pengiriman. Dashboard menampilkan **Offline** jika telemetri terakhir lebih dari 30 detik.
 
 - `ESP_ERR_HTTP_CONNECT` dan `HTTP -1` berarti ESP32 belum menerima respons HTTP. Kirim `STATUS` untuk melihat Wi-Fi, kekuatan sinyal, dan waktu pengiriman telemetri terakhir yang berhasil.
-- Jika berat tampil `nan`, periksa `HX711 FOOD` dan `HX711 WATER` di `STATUS`. Status `offline` berarti bacaan HX711 belum tersedia atau sudah lebih dari dua detik. Periksa VCC, GND, DT, dan SCK. Untuk status `range`, pastikan mangkuk bertumpu bebas pada platform load cell, lalu ulangi `TARE` dan `CAL` dengan beban acuan. Status `uncalibrated` berarti timbangan perlu dikalibrasi.
-- Jika `jarak=nan`, periksa pembacaan ECHO ultrasonik. Jika jarak terbaca tetapi `tangki=nan`, gunakan `TANK EMPTY` dan `TANK FULL` untuk menyimpan jarak air saat tangki kosong dan penuh.
+- Jika berat belum terbaca, periksa VCC, GND, DT, dan SCK. Untuk bacaan di luar rentang, pastikan mangkuk bertumpu bebas pada platform load cell, lalu ulangi kedua langkah di **Kalibrasi sensor**.
+- Jika dashboard belum membaca jarak, periksa pembacaan ECHO ultrasonik. Jika jarak sudah terbaca, simpan jarak kosong dan penuh di **Kalibrasi sensor → Tangki** untuk mendapatkan persentase air.
 
 ### Opsi broker MQTT
 

@@ -13,7 +13,7 @@ import { AppetitePanel } from "./appetite";
 import { Analytics, CameraPanel } from "./insights";
 import { DevicePanel, HistoryPanel, Schedules } from "./management";
 import { Hero, Sidebar, TelemetryCards, Topbar, makeAlerts } from "./overview";
-import { DeleteDialog, FeedDialog, GalleryDialog, HelpDialog, LoginDialog, PumpDialog, ScheduleDialog, type Modal } from "./dialogs";
+import { CalibrationDialog, DeleteDialog, FeedDialog, GalleryDialog, HelpDialog, LoginDialog, PumpDialog, ScheduleDialog, type Modal } from "./dialogs";
 import { ScrollMotion } from "./primitives";
 
 const demoKey = "pawsense/demo/v1";
@@ -119,8 +119,9 @@ export function Dashboard({ initial, renderedAt }: { initial: DashboardData; ren
   const feedBlock = demo ? "" : feedUnavailable(data.telemetry, online);
   const canRecordMeal = demo || authorized;
   const legacyPump = !demo && data.telemetry !== null && !data.telemetry.pumpControl;
-  const pumpPending = data.activities.some(({ kind, status }) =>
+  const pendingPump = data.activities.find(({ kind, status }) =>
     (kind === "pump" || kind === "pump_auto") && (status === "queued" || status === "sent"));
+  const pumpStopping = pendingPump?.kind === "pump" && pendingPump.enabled === false;
   const markCatSeen = useCallback(() => {
     setMealDraft((draft) => draft && !draft.catSeen ? { ...draft, catSeen: true } : draft);
   }, []);
@@ -138,7 +139,7 @@ export function Dashboard({ initial, renderedAt }: { initial: DashboardData; ren
     try { localStorage.setItem(demoKey, JSON.stringify(next)); } catch { /* The current browser session still works. */ }
   }
 
-  async function run(action: () => void | Promise<void>, success: string, fromDialog = true) {
+  async function run(action: () => void | Promise<void>, success: string, dialog: "close" | "keep" | "none" = "close") {
     if (actionPending.current) return;
     setBusy(true);
     setError("");
@@ -146,11 +147,11 @@ export function Dashboard({ initial, renderedAt }: { initial: DashboardData; ren
     try {
       await action();
       if (!demo) await refresh();
-      if (fromDialog) setModal(null);
+      if (dialog === "close") setModal(null);
       setNotice({ text: success });
     } catch (cause) {
       const text = cause instanceof Error ? cause.message : "Permintaan gagal. Coba lagi.";
-      if (fromDialog) setError(text);
+      if (dialog !== "none") setError(text);
       else setNotice({ text, error: true });
     } finally {
       actionPending.current = false;
@@ -170,6 +171,7 @@ export function Dashboard({ initial, renderedAt }: { initial: DashboardData; ren
       commandAttempt.current = null;
       return;
     }
+    if (command.kind === "calibrate") throw new Error("Kalibrasi tersedia pada perangkat Live.");
     const telemetry = data.telemetry!;
     const at = new Date().toISOString();
     const activity: Activity = {
@@ -204,16 +206,16 @@ export function Dashboard({ initial, renderedAt }: { initial: DashboardData; ren
     void run(
       () => updateSchedule({ ...schedule, enabled: !schedule.enabled }, id),
       schedule.enabled ? "Jadwal dijeda." : "Jadwal diaktifkan.",
-      false,
+      "none",
     );
   }
 
   const session = () => {
     if (!authorized) open({ kind: "login" });
-    else void run(() => apiAction("/session", "DELETE"), "Sesi ditutup.", false);
+    else void run(() => apiAction("/session", "DELETE"), "Sesi ditutup.", "none");
   };
   const submitPump = (command: PumpCommand, fromDialog = false) => void run(
-    () => sendCommand(command), demo ? "Status pompa simulasi diperbarui." : "Perintah pompa masuk antrean.", fromDialog,
+    () => sendCommand(command), demo ? "Status pompa simulasi diperbarui." : "Perintah pompa masuk antrean.", fromDialog ? "close" : "none",
   );
 
   return (
@@ -231,7 +233,7 @@ export function Dashboard({ initial, renderedAt }: { initial: DashboardData; ren
             {!authorized && <button type="button" className="button subtle compact" onClick={() => open({ kind: "login" })}>Masuk</button>}
           </div>}
           <TelemetryCards telemetry={data.telemetry} demo={demo} online={online} canControl={demo || authorized}
-            busy={busy} pumpPending={pumpPending} onPump={submitPump} />
+            busy={busy} pumpPending={Boolean(pendingPump)} pumpStopping={pumpStopping} onPump={submitPump} />
           <div className="dashboard-grid insights-grid">
             <Analytics trend={data.trend} />
             <CameraPanel snapshots={data.snapshots} demo={demo} canUseWebcam={canRecordMeal} onCatSeen={markCatSeen}
@@ -246,7 +248,8 @@ export function Dashboard({ initial, renderedAt }: { initial: DashboardData; ren
             <HistoryPanel activities={data.activities} />
           </div>
           <DevicePanel deviceId={data.deviceId} telemetry={data.telemetry} online={online} demo={demo}
-            onLegacyPump={legacyPump ? () => requireSession({ kind: "pump" }) : undefined} onHelp={() => open({ kind: "help" })} />
+            onLegacyPump={legacyPump ? () => requireSession({ kind: "pump" }) : undefined}
+            onCalibration={demo ? undefined : () => requireSession({ kind: "calibration" })} onHelp={() => open({ kind: "help" })} />
           <footer className="page-footer"><span>PawSense · Smart Cat Feeder &amp; Waterer</span><span>Asia/Jakarta (WIB)</span></footer>
         </main>
       </div>
@@ -258,6 +261,9 @@ export function Dashboard({ initial, renderedAt }: { initial: DashboardData; ren
         onSubmit={(grams) => void run(() => sendCommand({ kind: "feed", grams }), demo ? "Simulasi pakan selesai." : "Perintah pakan masuk antrean.")} />}
       {modal?.kind === "pump" && legacyPump && <PumpDialog online={online} pumpOn={data.telemetry?.pumpOn ?? false}
         onClose={close} error={error} busy={busy} onSubmit={(command) => submitPump(command, true)} />}
+      {modal?.kind === "calibration" && <CalibrationDialog telemetry={data.telemetry} online={online} activities={data.activities}
+        onClose={close} error={error} busy={busy}
+        onSubmit={(command) => void run(() => sendCommand(command), "Langkah kalibrasi masuk antrean.", "keep")} />}
       {modal?.kind === "schedule" && <ScheduleDialog item={modal.item} onClose={close} error={error} busy={busy}
         onSubmit={(schedule) => void run(() => updateSchedule(schedule, modal.item?.id), "Jadwal disimpan.")} />}
       {modal?.kind === "delete" && <DeleteDialog item={modal.item} onClose={close} error={error} busy={busy}

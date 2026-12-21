@@ -31,7 +31,7 @@ function handle(request: Request, context: Context) {
         case "events":
           return json(await saveEvent(config, await parseJson(request, eventSchema, 270_000)));
         case "commands":
-          return json({ commands: await claimCommands(config) });
+          return json({ commands: await claimCommands(config, new URL(request.url).searchParams.get("calibrate") === "1") });
         case "ack":
           return json(await acknowledgeCommand(config, await parseJson(request, acknowledgmentSchema)));
       }

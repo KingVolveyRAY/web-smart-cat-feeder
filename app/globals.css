@@ -464,6 +464,10 @@ svg { flex: 0 0 auto; }
 .schedule-form { display: grid; gap: 11px; }
 .schedule-form label { display: grid; min-width: 0; gap: 5px; }
 .schedule-form .dialog-actions { margin-top: 4px; }
+.calibration-sensors { flex-wrap: wrap; max-width: 100%; }
+.calibration-steps { display: grid; gap: 14px; margin-top: 14px; }
+.calibration-steps .dialog-description { margin-bottom: 0; }
+.calibration-result:not(:empty) { margin-top: 12px; color: #c3c1d7; font-size: 13px; }
 .form-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
 .form-error { margin-top: 7px; color: #ffc2cb; font-size: 12px; }
 .gallery-image { height: auto; aspect-ratio: 16/10; border: 1px solid #454057; border-radius: 11px; }

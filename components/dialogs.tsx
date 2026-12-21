@@ -3,12 +3,13 @@
 import { useState, type FormEvent } from "react";
 import { Camera, Minus, Plus, Waves } from "lucide-react";
 import {
-  formatShortDate, formatTime, PORTION_MAX, PORTION_MIN, type Activity, type PumpCommand, type Schedule, type ScheduleInput,
+  CALIBRATION_MAX_G, calibrationPointLabels, formatNumber, formatShortDate, formatTime, PORTION_MAX, PORTION_MIN,
+  type Activity, type CalibrationCommand, type PumpCommand, type Schedule, type ScheduleInput, type Telemetry,
 } from "@/lib/model";
 import { Dialog, Status } from "./primitives";
 
 export type Modal =
-  | { kind: "feed" | "pump" | "help" | "snapshots" | "login" }
+  | { kind: "feed" | "pump" | "calibration" | "help" | "snapshots" | "login" }
   | { kind: "schedule"; item?: Schedule }
   | { kind: "delete"; item: Schedule };
 
@@ -47,6 +48,83 @@ export function FeedDialog({ demo, blocked, busy, error, onClose, onSubmit }: Su
           </button>
         </div>
       </form>
+    </Dialog>
+  );
+}
+
+const calibrationSensors = {
+  food: { label: "Pakan", zero: "food_zero", reference: "food_reference", saved: "foodZero" },
+  water: { label: "Air mangkuk", zero: "water_zero", reference: "water_reference", saved: "waterZero" },
+  tank: { label: "Tangki", zero: "tank_empty", reference: "tank_full", saved: "tankEmpty" },
+} as const;
+
+export function CalibrationDialog({ telemetry, online, activities, busy, error, onClose, onSubmit }: SubmitState & {
+  telemetry: Telemetry | null; online: boolean; activities: Activity[];
+  onClose: () => void; onSubmit: (command: CalibrationCommand) => void;
+}) {
+  const [sensor, setSensor] = useState<keyof typeof calibrationSensors>("food");
+  const [grams, setGrams] = useState("100");
+  const points = calibrationSensors[sensor];
+  const tank = sensor === "tank";
+  const calibration = telemetry?.calibration;
+  const zeroSaved = calibration?.[points.saved] ?? false;
+  const pending = activities.some(({ status }) => status === "queued" || status === "sent");
+  const latest = activities.find(({ kind, point }) => kind === "calibrate" && (point === points.zero || point === points.reference));
+  const scaleStatus = sensor === "food" ? telemetry?.feedControl?.scale : telemetry?.waterScale;
+  const distance = telemetry?.waterDistanceCm;
+  const readingReady = tank ? distance !== undefined : scaleStatus !== undefined && scaleStatus !== "offline";
+  let blocked = "";
+  if (!online || !telemetry) blocked = "Tunggu ESP32 terhubung ke dashboard.";
+  else if (!calibration) blocked = "Unggah sketch PawSense terbaru untuk membuka kalibrasi web.";
+  else if (telemetry.auger !== "idle" || telemetry.pumpOn || telemetry.pumpControl?.mode !== "off") {
+    blocked = "Kalibrasi bisa dimulai saat motor pakan dan pompa berhenti.";
+  } else if (!readingReady) blocked = tank ? "Menunggu jarak dari ultrasonik tangki." : "Menunggu bacaan HX711 pada mangkuk ini.";
+  const disabled = busy || pending || Boolean(blocked);
+  let result = "";
+  if (busy || pending) result = "Tunggu konfirmasi ESP32 sebelum mengubah isi wadah.";
+  else if (latest?.status === "completed" && latest.point) result = `${calibrationPointLabels[latest.point]} tersimpan.`;
+  else if (latest?.status === "expired") result = "Waktu pengiriman habis. Coba lagi saat perangkat terhubung.";
+  else if (latest?.status === "failed") {
+    result = tank ? "Titik belum tersimpan. Gunakan jarak kosong minimal 2 cm lebih jauh dari jarak penuh." :
+      "Titik belum tersimpan. Periksa posisi mangkuk dan tunggu beban stabil.";
+  }
+
+  return (
+    <Dialog title="Kalibrasi sensor" onClose={onClose}>
+      <div className="segmented calibration-sensors" role="group" aria-label="Sensor yang dikalibrasi">
+        {Object.entries(calibrationSensors).map(([key, { label }]) => <button key={key} type="button"
+          aria-pressed={sensor === key} onClick={() => setSensor(key as keyof typeof calibrationSensors)}>{label}</button>)}
+      </div>
+      <div className="calibration-steps">
+        {blocked && <p className="dialog-description" role="status">{blocked}</p>}
+        {tank && distance !== undefined && <p className="dialog-description">Jarak terukur {formatNumber(distance)} cm</p>}
+        <div className="schedule-form">
+          <p className="dialog-description">{tank ? "Kosongkan tangki sampai batas terendah yang bisa dipakai pompa." :
+            "Pasang mangkuk kosong pada timbangan, lalu tunggu sampai stabil."}</p>
+          <button type="button" className="button subtle" disabled={disabled}
+            onClick={() => onSubmit({ kind: "calibrate", point: points.zero })}>
+            {tank ? "Simpan jarak kosong" : "Simpan titik nol"}
+          </button>
+        </div>
+        <form className="schedule-form" onSubmit={(event) => {
+          event.preventDefault();
+          if (disabled || !zeroSaved) return;
+          onSubmit(tank ? { kind: "calibrate", point: points.reference } :
+            { kind: "calibrate", point: points.reference, grams: Number(grams) });
+        }}>
+          <p className="dialog-description">{tank ? "Setelah titik kosong tersimpan, isi tangki sampai batas penuh dan tunggu permukaan tenang." :
+            "Setelah titik nol tersimpan, taruh beban yang beratnya diketahui di mangkuk."}</p>
+          {!tank && <label htmlFor="calibration-grams">Berat acuan (g)
+            <input id="calibration-grams" type="number" required min={1} max={CALIBRATION_MAX_G} step="any"
+              value={grams} onChange={(event) => setGrams(event.target.value)} />
+          </label>}
+          <button type="submit" className="button primary" disabled={disabled || !zeroSaved}>
+            {tank ? "Simpan jarak penuh" : "Simpan beban acuan"}
+          </button>
+        </form>
+      </div>
+      <p className="calibration-result" role="status">{result}</p>
+      <FormError error={error} />
     </Dialog>
   );
 }

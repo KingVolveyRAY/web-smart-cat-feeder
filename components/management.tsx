@@ -6,7 +6,8 @@ import {
   Trash2, TriangleAlert, Waves, Wifi,
 } from "lucide-react";
 import {
-  feedUnavailable, formatNumber, formatShortDate, formatTime, upcomingSchedule, type Activity, type Schedule, type Telemetry,
+  calibrationPointLabels, feedUnavailable, formatNumber, formatShortDate, formatTime, upcomingSchedule,
+  type Activity, type Schedule, type Telemetry,
 } from "@/lib/model";
 import { Card, Heading, Status } from "./primitives";
 
@@ -64,6 +65,9 @@ export function activityDescription(item: Activity) {
       detail: "Perintah manual",
     };
     case "pump_auto": return { name: "Aktifkan isi otomatis", icon: Waves, tone: "blue", detail: "Pompa air" };
+    case "calibrate": return {
+      name: "Kalibrasi sensor", icon: CircuitBoard, tone: "violet", detail: item.point ? calibrationPointLabels[item.point] : "Perangkat",
+    };
     case "scheduled_feed": return {
       name: "Pakan terjadwal", icon: CalendarClock, tone: "violet",
       detail: item.dispensedG ? formatNumber(item.dispensedG) + " g terukur" : "Pakan belum terukur",
@@ -133,12 +137,13 @@ export function HistoryPanel({ activities }: { activities: Activity[] }) {
 
 const augerLabels = { idle: "Siaga", feeding: "Mengeluarkan pakan", reversing: "Auto-reverse", jammed: "Macet" };
 
-export function DevicePanel({ deviceId, telemetry, online, demo, onLegacyPump, onHelp }: {
+export function DevicePanel({ deviceId, telemetry, online, demo, onLegacyPump, onCalibration, onHelp }: {
   deviceId: string;
   telemetry: Telemetry | null;
   online: boolean;
   demo: boolean;
   onLegacyPump?: () => void;
+  onCalibration?: () => void;
   onHelp: () => void;
 }) {
   const feedBlock = demo ? "" : feedUnavailable(telemetry, online);
@@ -161,6 +166,7 @@ export function DevicePanel({ deviceId, telemetry, online, demo, onLegacyPump, o
       <div className="device-actions">
         {onLegacyPump ? <button type="button" className="button subtle" onClick={onLegacyPump}><Waves size={17} /> Sirkulasi lama</button> :
           <a className="button subtle" href="#pompa-air"><Waves size={17} /> Atur pompa</a>}
+        {onCalibration && <button type="button" className="button subtle" onClick={onCalibration}><CircuitBoard size={17} /> Kalibrasi sensor</button>}
         <button type="button" className="button quiet" onClick={onHelp}>Panduan koneksi</button>
       </div>
     </Card>

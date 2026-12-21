@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { MAX_MEAL_G } from "./meals";
-import { PORTION_MAX, PORTION_MIN } from "./model";
+import { CALIBRATION_MAX_G, calibrationPoints, PORTION_MAX, PORTION_MIN } from "./model";
 
 const observedAt = z.iso.datetime({ offset: true }).refine(
   (value) => Date.parse(value) <= Date.now() + 30_000,
@@ -18,13 +18,14 @@ export const telemetrySchema = z.strictObject({
   foodG,
   waterMl: waterMl.nullable(),
   waterLevel: z.number().min(0).max(100).nullable(),
-  waterDistanceCm: z.number().min(2).max(430).optional(),
+  waterDistanceCm: z.number().min(2).max(430).nullish().transform((value) => value ?? undefined),
   pumpOn: z.boolean(),
   pumpControl: z.strictObject({
     mode: z.enum(["off", "manual", "auto"]),
     autoAvailable: z.boolean(),
     fault: z.enum(["tank", "timeout"]).optional(),
   }).optional(),
+  calibration: z.strictObject({ foodZero: z.boolean(), waterZero: z.boolean(), tankEmpty: z.boolean() }).optional(),
   // Accept legacy telemetry without requiring obsolete hardware.
   uvFood: lampState.optional(),
   uvWater: lampState.optional(),
@@ -64,6 +65,12 @@ export const commandSchema = z.discriminatedUnion("kind", [
   z.strictObject({ id: idSchema, kind: z.literal("feed"), grams }),
   z.strictObject({ id: idSchema, kind: z.literal("pump"), enabled: z.boolean() }),
   z.strictObject({ id: idSchema, kind: z.literal("pump_auto") }),
+  z.strictObject({
+    id: idSchema, kind: z.literal("calibrate"), point: z.enum(calibrationPoints),
+    grams: z.number().min(1).max(CALIBRATION_MAX_G).optional(),
+  }).refine(({ point, grams }) => point.endsWith("_reference") === (grams !== undefined), {
+    path: ["grams"], message: "Isi bobot dalam gram untuk beban acuan.",
+  }),
 ]);
 
 export const acknowledgmentSchema = z.strictObject({
